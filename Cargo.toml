@@ -15,9 +15,10 @@ koondsp-core = { path = "crates/koondsp-core", version = "0.1.0" }
 koondsp-autoeq = { path = "crates/koondsp-autoeq", version = "0.1.0" }
 koondsp-ipc = { path = "crates/koondsp-ipc", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 toml = "1"
+triple_buffer = "9"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

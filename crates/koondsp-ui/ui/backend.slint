@@ -39,6 +39,30 @@ export enum Notice {
     cannot-read,
     cannot-write,
     band-limit,
+    profile-saved,
+    name-taken,
+    invalid-name,
+    profile-missing,
+    service-error,
+}
+
+export enum Dialog { none, save-as, rename, delete, discard }
+
+// Input or output level in dBFS, left and right.
+export struct Level {
+    left: float,
+    right: float,
+    // Highest value of the last moments
+    peak: float,
+}
+
+// Output that a profile can be assigned to
+export struct Device {
+    label: string,
+    connected: bool,
+    active: bool,
+    // Index into Backend.profiles, or -1
+    profile: int,
 }
 
 export global Backend {
@@ -63,6 +87,30 @@ export global Backend {
     callback set-auto-preamp(enabled: bool);
     callback import-preset();
     callback export-preset();
+
+    // Profiles
+    in property <[string]> profiles;
+    // Index into `profiles`, or -1
+    in property <int> profile: -1;
+    in property <string> profile-name;
+    in property <bool> profile-modified;
+    in property <[Device]> devices;
+    in property <string> active-device;
+    // Whether the active device has its own profile
+    in property <bool> active-device-assigned;
+    in-out property <Dialog> dialog: Dialog.none;
+    callback select-profile(index: int);
+    callback save-profile();
+    // The dialog was confirmed. The text is used by those that ask for a name.
+    callback confirm-dialog(text: string);
+    pure callback profile-exists(name: string) -> bool;
+    callback set-active-device-assigned(assigned: bool);
+    // A profile index of -1 removes the assignment.
+    callback assign-profile(device: int, profile: int);
+
+    // Meters
+    in property <Level> input-level: { left: -100, right: -100, peak: -100 };
+    in property <Level> output-level: { left: -100, right: -100, peak: -100 };
 
     // Plot
     in property <[Tick]> x-ticks;

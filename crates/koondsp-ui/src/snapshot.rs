@@ -5,11 +5,13 @@
 
 use std::{error::Error, fs::File, path::Path, rc::Rc, time::Duration};
 
+use koondsp_ipc::{AudioStatus, Device, Meters, State};
 use slint::{ComponentHandle, Global, Timer};
 
 use crate::{
-    AppWindow, Backend,
+    AppWindow, Backend, Dialog,
     app::App,
+    daemon::Event,
     settings::{Language, Settings},
     theme::Preset,
 };
@@ -42,6 +44,7 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
     ui.window().set_size(slint::LogicalSize::new(1180.0, 800.0));
     settle().await;
     app.generate().await;
+    show_example(app);
 
     let backend = Backend::get(ui);
     for (theme, name) in ["dark", "light", "midnight", "amoled", "amber"]
@@ -55,16 +58,61 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
                 ui.set_page(page as i32);
                 backend.invoke_select_band(if page == 0 { 3 } else { -1 });
                 settle().await;
-                let file = dir.join(format!("{page_name}-{name}-{code}.png"));
-                let image = ui.window().take_snapshot()?;
-                let mut encoder =
-                    png::Encoder::new(File::create(file)?, image.width(), image.height());
-                encoder.set_color(png::ColorType::Rgba);
-                encoder.write_header()?.write_image_data(image.as_bytes())?;
+                save(ui, &dir.join(format!("{page_name}-{name}-{code}.png")))?;
+            }
+            ui.set_page(0);
+            for (dialog, dialog_name) in [(Dialog::Rename, "rename"), (Dialog::Delete, "delete")] {
+                backend.set_dialog(dialog);
+                settle().await;
+                save(ui, &dir.join(format!("{dialog_name}-{name}-{code}.png")))?;
+                backend.set_dialog(Dialog::None);
+                settle().await;
             }
         }
     }
     Ok(())
+}
+
+fn save(ui: &AppWindow, file: &Path) -> Result<(), Box<dyn Error>> {
+    let image = ui.window().take_snapshot()?;
+    let mut encoder = png::Encoder::new(File::create(file)?, image.width(), image.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header()?.write_image_data(image.as_bytes())?;
+    Ok(())
+}
+
+/// Stands in for a daemon.
+fn show_example(app: &App) {
+    let device = |label: &str, connected, active, profile: Option<&str>| Device {
+        id: label.into(),
+        label: label.into(),
+        connected,
+        active,
+        profile: profile.map(Into::into),
+    };
+    let state = State {
+        revision: 1,
+        version: env!("CARGO_PKG_VERSION").into(),
+        audio: AudioStatus::Running,
+        enabled: true,
+        preset: app.preset(),
+        profile: Some("Studio IEM".into()),
+        modified: true,
+        profiles: ["Laptop", "Studio IEM", "Wireless"].map(Into::into).into(),
+        devices: vec![
+            device("USB DAC", true, true, Some("Studio IEM")),
+            device("Speakers", true, false, None),
+            device("Wireless headphones", false, false, Some("Wireless")),
+        ],
+    };
+    app.handle_daemon_event(Event::State {
+        state: Box::new(state),
+        handled: 0,
+    });
+    app.handle_daemon_event(Event::Meters(Meters {
+        input: [0.35, 0.3],
+        output: [0.22, 0.19],
+    }));
 }
 
 /// Gives layout and animations time to finish.

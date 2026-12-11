@@ -13,12 +13,13 @@ use koondsp_core::{
     DEFAULT_SAMPLE_RATE, Filter, FilterKind, Preset, eqapo,
     response::{auto_preamp_db, chain_response_db, standard_grid},
 };
-use koondsp_ipc::DspState;
+use koondsp_ipc::{AudioStatus, ErrorKind, Request, State};
 use slint::{ComponentHandle, Global, Model as _, ModelRc, SharedString, VecModel, Weak};
 
 use crate::{
-    AppWindow, Backend, Band, Notice, Readout, Theme, Tick,
+    AppWindow, Backend, Band, Device, Dialog, Notice, Readout, Theme, Tick,
     daemon::{Event, Link},
+    meter::Meter,
     plot::Axes,
     settings::{Language, Settings},
     theme::{Accent, Preset as ThemePreset},
@@ -70,6 +71,13 @@ struct Model {
     dragging: bool,
     hover_x: f64,
     settings: Settings,
+
+    /// What the daemon reported last.
+    daemon: State,
+    /// Profile to load if the user agrees to lose the current settings.
+    wanted_profile: Option<String>,
+    input_meter: Meter,
+    output_meter: Meter,
 }
 
 impl Model {
@@ -92,6 +100,10 @@ impl Model {
             dragging: false,
             hover_x: 0.0,
             settings,
+            daemon: State::default(),
+            wanted_profile: None,
+            input_meter: Meter::default(),
+            output_meter: Meter::default(),
         }
     }
 
@@ -115,6 +127,42 @@ impl Model {
         self.manual_preamp = preset.preamp_db;
         self.filters = preset.filters;
         self.selected = None;
+    }
+
+    /// Takes over what the daemon plays. Returns whether anything changed.
+    fn adopt(&mut self, preset: Preset) -> bool {
+        if preset == self.preset() {
+            return false;
+        }
+        if preset == Preset::default() {
+            // Nothing was ever set. Show bands to start with instead of an empty graph.
+            if self.filters == flat_bands() {
+                return false;
+            }
+            self.reset();
+        } else {
+            self.apply_preset(preset);
+        }
+        true
+    }
+
+    fn reset(&mut self) {
+        self.apply_preset(Preset {
+            preamp_db: 0.0,
+            filters: flat_bands(),
+        });
+    }
+
+    /// Whether the settings exist nowhere else.
+    fn has_unsaved_work(&self) -> bool {
+        match self.daemon.profile {
+            Some(_) => self.daemon.modified,
+            None => self.preset() != Preset::default() && self.filters != flat_bands(),
+        }
+    }
+
+    fn active_device(&self) -> Option<&koondsp_ipc::Device> {
+        self.daemon.devices.iter().find(|d| d.active)
     }
 
     fn target_curve(&self) -> Curve {
@@ -193,6 +241,7 @@ impl App {
         backend.set_accent_presets(accents.as_slice().into());
 
         app.connect_equalizer(&backend);
+        app.connect_profiles(&backend);
         app.connect_plot(&backend);
         app.connect_autoeq(&backend);
         app.connect_settings(&backend);
@@ -212,10 +261,20 @@ impl App {
     }
 
     fn connect_equalizer(self: &Rc<Self>, backend: &Backend<'_>) {
-        backend.on_set_dsp_enabled(self.edit(|m, on| m.enabled = on));
-        backend.on_select_band(self.edit(|m, i: i32| {
-            m.selected = usize::try_from(i).ok().filter(|i| *i < m.filters.len());
-        }));
+        let app = Rc::clone(self);
+        backend.on_set_dsp_enabled(move |enabled| {
+            app.model.borrow_mut().enabled = enabled;
+            app.send(Request::SetEnabled { enabled });
+            app.refresh();
+        });
+        let app = Rc::clone(self);
+        backend.on_select_band(move |i| {
+            {
+                let mut m = app.model.borrow_mut();
+                m.selected = usize::try_from(i).ok().filter(|i| *i < m.filters.len());
+            }
+            app.refresh();
+        });
         let app = Rc::clone(self);
         backend.on_add_band(move || app.add_band());
         let remove = self.edit(|m, ()| {
@@ -225,12 +284,7 @@ impl App {
             }
         });
         backend.on_remove_band(move || remove(()));
-        let reset = self.edit(|m, ()| {
-            m.apply_preset(Preset {
-                preamp_db: 0.0,
-                filters: flat_bands(),
-            });
-        });
+        let reset = self.edit(|m, ()| m.reset());
         backend.on_reset_bands(move || reset(()));
 
         backend.on_set_band_enabled(self.edit_band(|f, on| f.enabled = on));
@@ -268,6 +322,108 @@ impl App {
             let app = Rc::clone(&app);
             spawn(async move { app.export_preset().await });
         });
+    }
+
+    fn connect_profiles(self: &Rc<Self>, backend: &Backend<'_>) {
+        let app = Rc::clone(self);
+        backend.on_select_profile(move |i| {
+            let dialog = {
+                let mut m = app.model.borrow_mut();
+                let name = entry(&m.daemon.profiles, i).cloned();
+                // Choosing the same profile again is the way to undo all changes to it.
+                let is_pointless = name == m.daemon.profile && !m.daemon.modified;
+                let Some(name) = name.filter(|_| !is_pointless) else {
+                    return;
+                };
+                if !m.has_unsaved_work() {
+                    drop(m);
+                    app.send(Request::SelectProfile { name });
+                    return;
+                }
+                m.wanted_profile = Some(name);
+                Dialog::Discard
+            };
+            app.show_dialog(dialog);
+        });
+        let app = Rc::clone(self);
+        backend.on_save_profile(move || {
+            let profile = app.model.borrow().daemon.profile.clone();
+            match profile {
+                Some(name) => app.save_profile(name),
+                None => app.show_dialog(Dialog::SaveAs),
+            }
+        });
+        let app = Rc::clone(self);
+        backend.on_confirm_dialog(move |text| app.confirm_dialog(text.trim()));
+        let app = Rc::clone(self);
+        backend.on_profile_exists(move |name| {
+            let m = app.model.borrow();
+            m.daemon.profiles.iter().any(|p| p == name.trim())
+        });
+        let app = Rc::clone(self);
+        backend.on_set_active_device_assigned(move |assigned| {
+            let request = {
+                let m = app.model.borrow();
+                m.active_device().map(|device| Request::AssignProfile {
+                    device: device.id.clone(),
+                    profile: m.daemon.profile.clone().filter(|_| assigned),
+                })
+            };
+            if let Some(request) = request {
+                app.send(request);
+            }
+        });
+        let app = Rc::clone(self);
+        backend.on_assign_profile(move |device, profile| {
+            let request = {
+                let daemon = &app.model.borrow().daemon;
+                entry(&daemon.devices, device).map(|device| Request::AssignProfile {
+                    device: device.id.clone(),
+                    profile: entry(&daemon.profiles, profile).cloned(),
+                })
+            };
+            if let Some(request) = request {
+                app.send(request);
+            }
+        });
+    }
+
+    fn confirm_dialog(&self, text: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let dialog = Backend::get(&ui).get_dialog();
+        self.show_dialog(Dialog::None);
+        let current = self.model.borrow().daemon.profile.clone();
+        match (dialog, current) {
+            (Dialog::SaveAs, _) => self.save_profile(text.to_owned()),
+            (Dialog::Rename, Some(from)) if from != text => self.send(Request::RenameProfile {
+                from,
+                to: text.to_owned(),
+            }),
+            (Dialog::Delete, Some(name)) => self.send(Request::DeleteProfile { name }),
+            (Dialog::Discard, _) => {
+                let wanted = self.model.borrow_mut().wanted_profile.take();
+                if let Some(name) = wanted {
+                    self.send(Request::SelectProfile { name });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The user was told beforehand if this replaces a profile.
+    fn save_profile(&self, name: String) {
+        let preset = self.model.borrow().preset();
+        self.send(Request::SaveProfile {
+            name,
+            preset,
+            replace: true,
+        });
+    }
+
+    fn show_dialog(&self, dialog: Dialog) {
+        if let Some(ui) = self.ui.upgrade() {
+            Backend::get(&ui).set_dialog(dialog);
+        }
     }
 
     fn connect_plot(self: &Rc<Self>, backend: &Backend<'_>) {
@@ -603,28 +759,87 @@ impl App {
         }
     }
 
-    fn handle_daemon_event(&self, event: Event) {
+    #[cfg(feature = "snapshot")]
+    pub fn preset(&self) -> Preset {
+        self.model.borrow().preset()
+    }
+
+    pub fn handle_daemon_event(&self, event: Event) {
         let Some(ui) = self.ui.upgrade() else { return };
         let backend = Backend::get(&ui);
         match event {
-            Event::Connected { version, has_audio } => {
-                backend.set_daemon_version(version.into());
-                backend.set_daemon_has_audio(has_audio);
-                backend.set_daemon_connected(true);
+            Event::State { state, handled } => {
+                // Otherwise the user has gone on, and another state follows.
+                let is_current = self.link.as_ref().is_none_or(|l| l.is_current(handled));
+                self.show_state(&backend, *state, is_current);
+            }
+            Event::Meters(meters) => {
+                let mut m = self.model.borrow_mut();
+                backend.set_input_level(m.input_meter.update(meters.input));
+                backend.set_output_level(m.output_meter.update(meters.output));
+            }
+            Event::Refused { kind, message } => {
+                let notice = match kind {
+                    ErrorKind::InvalidName => Notice::InvalidName,
+                    ErrorKind::NameTaken => Notice::NameTaken,
+                    ErrorKind::NotFound => Notice::ProfileMissing,
+                    ErrorKind::Other => Notice::ServiceError,
+                };
+                self.notify(notice, &message, 0);
             }
             Event::Disconnected => {
                 backend.set_daemon_connected(false);
                 backend.set_daemon_has_audio(false);
+                backend.set_dialog(Dialog::None);
+                self.show_state(&backend, State::default(), false);
             }
-            Event::State(state) => {
-                {
-                    let mut m = self.model.borrow_mut();
-                    m.enabled = state.enabled;
-                    // A daemon that was never configured has no filters; keep the flat bands then.
-                    if state.preset != Preset::default() {
-                        m.apply_preset(state.preset);
-                    }
-                }
+        }
+    }
+
+    fn show_state(&self, backend: &Backend<'_>, state: State, adopt_sound: bool) {
+        let mut guard = self.model.borrow_mut();
+        let m = &mut *guard;
+        let is_connected = state.revision > 0;
+        backend.set_daemon_connected(is_connected);
+        backend.set_daemon_has_audio(state.audio == AudioStatus::Running);
+        backend.set_daemon_version(state.version.as_str().into());
+
+        let index = |name: &Option<String>| {
+            let position = |name| state.profiles.iter().position(|p| p == name);
+            name.as_ref().and_then(position).map_or(-1, |i| i as i32)
+        };
+        // Replacing unchanged lists would close menus and disturb the keyboard focus.
+        if m.daemon.profiles != state.profiles {
+            let names: Vec<SharedString> = state.profiles.iter().map(Into::into).collect();
+            backend.set_profiles(names.as_slice().into());
+        }
+        if m.daemon.devices != state.devices || m.daemon.profiles != state.profiles {
+            let devices: Vec<Device> = state
+                .devices
+                .iter()
+                .map(|d| Device {
+                    label: d.label.as_str().into(),
+                    connected: d.connected,
+                    active: d.active,
+                    profile: index(&d.profile),
+                })
+                .collect();
+            backend.set_devices(devices.as_slice().into());
+        }
+        backend.set_profile(index(&state.profile));
+        backend.set_profile_name(state.profile.as_deref().unwrap_or_default().into());
+        backend.set_profile_modified(state.modified);
+        m.daemon = state;
+        let active = m.active_device();
+        backend.set_active_device(active.map(|d| d.label.as_str()).unwrap_or_default().into());
+        backend.set_active_device_assigned(active.is_some_and(|d| d.profile.is_some()));
+
+        if adopt_sound {
+            let enabled_changed = m.enabled != m.daemon.enabled;
+            m.enabled = m.daemon.enabled;
+            let preset = m.daemon.preset.clone();
+            if m.adopt(preset) || enabled_changed {
+                drop(guard);
                 self.refresh();
             }
         }
@@ -641,12 +856,13 @@ impl App {
     /// Shows a change and hands it to the daemon.
     fn commit(&self) {
         self.refresh();
+        let preset = self.model.borrow().preset();
+        self.send(Request::SetPreset { preset });
+    }
+
+    fn send(&self, request: Request) {
         if let Some(link) = &self.link {
-            let m = self.model.borrow();
-            link.send(DspState {
-                enabled: m.enabled,
-                preset: m.preset(),
-            });
+            link.send(request);
         }
     }
 
@@ -815,6 +1031,11 @@ fn limit(value: f32, (min, max): (f64, f64)) -> f64 {
     } else {
         value.clamp(min, max)
     }
+}
+
+/// Looks up an index that came from the interface, where -1 stands for nothing.
+fn entry<T>(list: &[T], index: i32) -> Option<&T> {
+    list.get(usize::try_from(index).ok()?)
 }
 
 fn index_of<T: PartialEq>(all: &[T], value: &T) -> i32 {
@@ -1054,5 +1275,206 @@ mod tests {
         assert_eq!(backend.get_accent(), "#00a888");
         backend.invoke_set_accent("".into());
         assert_eq!(theme.get_scheme().primary, before);
+    }
+
+    struct Connected {
+        ui: AppWindow,
+        app: Rc<App>,
+        requests: std::sync::mpsc::Receiver<Request>,
+        state: State,
+    }
+
+    impl Connected {
+        fn new() -> Self {
+            let (link, requests) = Link::recording();
+            let (ui, app) = start(Language::English);
+            // No events arrive by themselves, so that no event loop is necessary.
+            let app = Rc::new(App {
+                ui: app.ui.clone(),
+                model: RefCell::new(Model::new(app.model.borrow().settings.clone())),
+                bands: Rc::default(),
+                link: Some(link),
+            });
+            let backend = Backend::get(&ui);
+            app.connect_equalizer(&backend);
+            app.connect_profiles(&backend);
+            let device = |id: &str, active, profile: Option<&str>| koondsp_ipc::Device {
+                id: id.into(),
+                label: id.to_uppercase(),
+                connected: true,
+                active,
+                profile: profile.map(Into::into),
+            };
+            let state = State {
+                revision: 1,
+                version: "9".into(),
+                audio: AudioStatus::Running,
+                enabled: true,
+                preset: preset(-4.0),
+                profile: Some("B".into()),
+                modified: false,
+                profiles: vec!["A".into(), "B".into()],
+                devices: vec![device("jack", true, None), device("buds", false, Some("A"))],
+            };
+            let mut this = Self {
+                ui,
+                app,
+                requests,
+                state,
+            };
+            this.report(0);
+            this
+        }
+
+        fn backend(&self) -> Backend<'_> {
+            Backend::get(&self.ui)
+        }
+
+        fn report(&mut self, handled: u64) {
+            self.state.revision += 1;
+            let state = Box::new(self.state.clone());
+            self.app
+                .handle_daemon_event(Event::State { state, handled });
+        }
+
+        fn request(&self) -> Request {
+            self.requests.try_recv().expect("a request must be sent")
+        }
+    }
+
+    fn preset(gain: f64) -> Preset {
+        Preset {
+            preamp_db: -1.0,
+            filters: vec![Filter::new(FilterKind::Peaking, 500.0, gain, 1.0)],
+        }
+    }
+
+    #[test]
+    fn the_daemons_state_is_shown_unless_the_user_is_ahead() {
+        let mut t = Connected::new();
+        let backend = t.backend();
+        assert!(backend.get_daemon_connected() && backend.get_daemon_has_audio());
+        assert_eq!(
+            (backend.get_profile(), backend.get_active_device().as_str()),
+            (1, "JACK")
+        );
+        assert_eq!(backend.get_devices().row_data(1).unwrap().profile, 0);
+        assert_eq!(t.app.model.borrow().preset(), preset(-4.0));
+
+        // An edit is on its way while an older state arrives.
+        backend.invoke_select_band(0);
+        assert!(t.requests.try_recv().is_err(), "selecting changes nothing");
+        backend.invoke_set_band_gain(2.0);
+        let Request::SetPreset { preset: sent } = t.request() else {
+            panic!("expected the new sound");
+        };
+        assert_eq!(sent, preset(2.0));
+        t.report(0);
+        assert_eq!(t.app.model.borrow().preset(), preset(2.0));
+
+        // The answer to the edit must not disturb the selection.
+        t.state.preset = sent;
+        t.state.modified = true;
+        t.report(1);
+        assert_eq!(t.backend().get_selected(), 0);
+        assert!(t.backend().get_profile_modified());
+
+        // The output has changed, and with it the sound.
+        t.state.preset = preset(5.0);
+        t.report(1);
+        assert_eq!(t.app.model.borrow().preset(), preset(5.0));
+
+        t.app.handle_daemon_event(Event::Disconnected);
+        assert!(!t.backend().get_daemon_connected());
+        assert_eq!(t.app.model.borrow().preset(), preset(5.0));
+    }
+
+    #[test]
+    fn an_unconfigured_daemon_leaves_the_flat_bands() {
+        let mut t = Connected::new();
+        t.state.preset = Preset::default();
+        t.report(0);
+        assert_eq!(t.app.model.borrow().filters, flat_bands());
+        // But if the user removes every band, that is meant.
+        t.app.model.borrow_mut().filters.clear();
+        t.report(0);
+        assert!(t.app.model.borrow().filters.is_empty());
+    }
+
+    #[test]
+    fn profiles_are_managed_through_the_daemon() {
+        let mut t = Connected::new();
+        t.backend().invoke_select_profile(0);
+        assert_eq!(t.request(), Request::SelectProfile { name: "A".into() });
+
+        // Unsaved changes are not thrown away without asking.
+        t.state.modified = true;
+        t.report(1);
+        t.backend().invoke_select_profile(0);
+        assert!(t.requests.try_recv().is_err());
+        assert_eq!(t.backend().get_dialog(), Dialog::Discard);
+        t.backend().invoke_confirm_dialog("".into());
+        assert_eq!(t.request(), Request::SelectProfile { name: "A".into() });
+        assert_eq!(t.backend().get_dialog(), Dialog::None);
+
+        let save = |name: &str| Request::SaveProfile {
+            name: name.into(),
+            preset: preset(-4.0),
+            replace: true,
+        };
+        t.backend().invoke_save_profile();
+        assert_eq!(t.request(), save("B"));
+        t.backend().set_dialog(Dialog::SaveAs);
+        assert!(t.backend().invoke_profile_exists(" A ".into()));
+        t.backend().invoke_confirm_dialog(" New ".into());
+        assert_eq!(t.request(), save("New"));
+        t.backend().set_dialog(Dialog::Rename);
+        t.backend().invoke_confirm_dialog("C".into());
+        let rename = Request::RenameProfile {
+            from: "B".into(),
+            to: "C".into(),
+        };
+        assert_eq!(t.request(), rename);
+        t.backend().set_dialog(Dialog::Delete);
+        t.backend().invoke_confirm_dialog("".into());
+        assert_eq!(t.request(), Request::DeleteProfile { name: "B".into() });
+
+        let assign = |device: &str, profile: Option<&str>| Request::AssignProfile {
+            device: device.into(),
+            profile: profile.map(Into::into),
+        };
+        t.backend().invoke_set_active_device_assigned(true);
+        assert_eq!(t.request(), assign("jack", Some("B")));
+        t.backend().invoke_set_active_device_assigned(false);
+        assert_eq!(t.request(), assign("jack", None));
+        t.backend().invoke_assign_profile(1, -1);
+        assert_eq!(t.request(), assign("buds", None));
+
+        t.backend().invoke_set_dsp_enabled(false);
+        assert_eq!(t.request(), Request::SetEnabled { enabled: false });
+    }
+
+    #[test]
+    fn a_new_profile_can_be_named_in_the_dialog() {
+        let mut t = Connected::new();
+        t.state.profile = None;
+        t.report(0);
+        t.backend().invoke_save_profile();
+        let find = |label: &str| {
+            ElementHandle::find_by_accessible_label(&t.ui, label)
+                .find(|e| {
+                    e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+                })
+                .unwrap_or_else(|| panic!("no element {label}"))
+        };
+        // Nothing happens without a name.
+        find("Save").invoke_accessible_default_action();
+        assert!(t.requests.try_recv().is_err());
+        enter(&t.ui, "Profile name", "Yeni");
+        find("Save").invoke_accessible_default_action();
+        let Request::SaveProfile { name, .. } = t.request() else {
+            panic!("expected a saved profile");
+        };
+        assert_eq!(name, "Yeni");
     }
 }

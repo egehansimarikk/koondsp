@@ -21,49 +21,113 @@ const MAX_MESSAGE_BYTES: u64 = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    Status,
+    /// Cheap enough to be sent many times per second. Answered with [`Response::Live`].
+    Poll,
+    /// This and all following requests are answered with [`Response::State`] or an error.
     GetState,
-    SetState { state: DspState },
-    ListProfiles,
-    LoadProfile { name: String },
-    SaveProfile { name: String, preset: Preset },
-    DeleteProfile { name: String },
+    /// Turns processing on or bypasses it.
+    SetEnabled {
+        enabled: bool,
+    },
+    /// Changes the sound without saving it to a profile.
+    SetPreset {
+        preset: Preset,
+    },
+    /// Uses a profile for the current device if that has its own, otherwise for all devices
+    /// without one.
+    SelectProfile {
+        name: String,
+    },
+    /// Saves a preset as a profile and selects it. Fails if the name is taken, unless `replace`.
+    SaveProfile {
+        name: String,
+        preset: Preset,
+        replace: bool,
+    },
+    RenameProfile {
+        from: String,
+        to: String,
+    },
+    DeleteProfile {
+        name: String,
+    },
+    /// Loads the profile whenever the device becomes the output. `None` removes the assignment.
+    AssignProfile {
+        device: String,
+        profile: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Done,
-    Status { version: String, audio: AudioStatus },
-    State { state: DspState },
-    Profiles { names: Vec<String> },
-    Profile { preset: Preset },
-    Error { message: String },
+    Live {
+        /// Changes whenever [`State`] does.
+        revision: u64,
+        meters: Meters,
+    },
+    State {
+        state: State,
+    },
+    Error {
+        kind: ErrorKind,
+        message: String,
+    },
 }
 
-/// Whether system audio is passing through the DSP chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    InvalidName,
+    NameTaken,
+    NotFound,
+    /// Anything else; the message has details.
+    Other,
+}
+
+/// Highest amplitudes since the previous poll, left and right. 1.0 is full scale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Meters {
+    pub input: [f32; 2],
+    pub output: [f32; 2],
+}
+
+/// Whether the daemon is connected to PipeWire.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AudioStatus {
-    /// This build of the daemon stores settings but has no audio backend.
+    #[default]
     Unavailable,
     Running,
 }
 
-/// What the DSP chain should currently do.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DspState {
+/// Everything a client needs to show.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub revision: u64,
+    pub version: String,
+    pub audio: AudioStatus,
     pub enabled: bool,
     pub preset: Preset,
+    /// Profile the preset came from.
+    pub profile: Option<String>,
+    /// Whether the preset differs from what the profile contains.
+    pub modified: bool,
+    pub profiles: Vec<String>,
+    pub devices: Vec<Device>,
 }
 
-impl Default for DspState {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            preset: Preset::default(),
-        }
-    }
+/// An output that is connected now or has a profile assigned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// Stable across restarts and reconnections.
+    pub id: String,
+    /// Name to show to the user.
+    pub label: String,
+    pub connected: bool,
+    /// Whether the sound currently goes here.
+    pub active: bool,
+    pub profile: Option<String>,
 }
 
 /// `$XDG_RUNTIME_DIR/koondsp/daemon.sock`, or `None` outside a user session.
@@ -123,16 +187,13 @@ impl Client {
         })
     }
 
-    /// Sends a request and waits for its response. [`Response::Error`] becomes an `Err`.
-    ///
-    /// After an I/O error the connection must not be reused.
+    /// Sends a request and waits for its response, which may be [`Response::Error`].
     ///
     /// # Errors
-    /// Fails if the connection breaks or the daemon reports an error.
+    /// Fails if the connection breaks. It must not be reused then.
     pub fn request(&mut self, request: &Request) -> io::Result<Response> {
         write_message(self.stream.get_mut(), request)?;
         match read_message(&mut self.stream)? {
-            Some(Response::Error { message }) => Err(io::Error::other(message)),
             Some(response) => Ok(response),
             None => Err(io::ErrorKind::UnexpectedEof.into()),
         }
@@ -146,29 +207,34 @@ mod tests {
 
     #[test]
     fn messages_round_trip() {
-        let request = Request::SetState {
-            state: DspState {
-                enabled: false,
-                preset: Preset {
-                    preamp_db: -3.5,
-                    filters: vec![Filter::new(FilterKind::LowShelf, 105.0, 3.5, 0.7)],
-                },
+        let request = Request::SaveProfile {
+            name: "Kulaklık".into(),
+            // These numbers have no short decimal form and must survive nevertheless.
+            preset: Preset {
+                preamp_db: -std::f64::consts::PI,
+                filters: vec![Filter::new(
+                    FilterKind::LowShelf,
+                    105.0 / 7.0,
+                    0.1 + 0.2,
+                    0.7,
+                )],
             },
+            replace: true,
         };
         let mut wire = Vec::new();
         write_message(&mut wire, &request).unwrap();
-        write_message(&mut wire, &Request::Status).unwrap();
+        write_message(&mut wire, &Request::Poll).unwrap();
 
         let mut reader = wire.as_slice();
         assert_eq!(read_message(&mut reader).unwrap(), Some(request));
-        assert_eq!(read_message(&mut reader).unwrap(), Some(Request::Status));
+        assert_eq!(read_message(&mut reader).unwrap(), Some(Request::Poll));
         assert_eq!(read_message::<Request>(&mut reader).unwrap(), None);
     }
 
     #[test]
     fn broken_input_is_an_error() {
         for input in [
-            "{\"type\":\"status\"}",
+            "{\"type\":\"poll\"}",
             "nonsense\n",
             "{\"type\":\"reboot\"}\n",
         ] {

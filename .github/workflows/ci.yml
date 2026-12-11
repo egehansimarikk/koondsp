@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            appstream desktop-file-utils libfontconfig-dev pkg-config
+            appstream desktop-file-utils libclang-dev libfontconfig-dev libpipewire-0.3-dev pkg-config
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
@@ -37,3 +37,17 @@ jobs:
         run: |
           desktop-file-validate packaging/*.desktop
           appstreamcli validate --no-net packaging/*.metainfo.xml
+
+  # Ubuntu 24.04 has WirePlumber 0.4, which cannot route the sound through a filter.
+  audio:
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            cargo clang gcc git pipewire-devel pipewire-utils pkgconf-pkg-config wireplumber
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Play, switch and record in a private PipeWire session
+        run: cargo test -p koondsp-daemon --test pipewire --locked -- --ignored

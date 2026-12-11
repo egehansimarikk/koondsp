@@ -243,11 +243,17 @@ impl Biquad {
         y
     }
 
-    /// Filters a block in place and flushes denormals from the filter memory afterwards.
+    /// Filters a block in place.
     pub fn process_block(&mut self, samples: &mut [f64]) {
         for s in samples {
             *s = self.process(*s);
         }
+        self.flush_denormals();
+    }
+
+    /// Clears vanishingly small filter memory, which would slow the processor down during
+    /// silence. Call it once per block.
+    pub fn flush_denormals(&mut self) {
         for z in [&mut self.z1, &mut self.z2] {
             if z.abs() < 1e-30 {
                 *z = 0.0;

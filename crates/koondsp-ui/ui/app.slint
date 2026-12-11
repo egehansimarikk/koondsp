@@ -2,11 +2,204 @@
 
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme, Scheme } from "theme.slint";
-import { Backend, Band, Tick, Readout, Notice } from "backend.slint";
-import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, NavItem, Segmented, SliderRow, Switch } from "widgets.slint";
+import { Backend, Band, Device, Dialog, Level, Tick, Readout, Notice } from "backend.slint";
+import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, Meter, NavItem, Segmented, SliderRow, Switch } from "widgets.slint";
 import { ResponsePlot } from "plot.slint";
 
-export { Theme, Scheme, Backend, Band, Tick, Readout, Notice }
+export { Theme, Scheme, Backend, Band, Device, Dialog, Level, Tick, Readout, Notice }
+
+component ProfileBar inherits Card {
+    height: 56px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        Label { text: @tr("Profile"); color: Theme.scheme.on-surface-variant; }
+        VerticalLayout {
+            alignment: center;
+            Dropdown {
+                width: 220px;
+                label: @tr("Profile");
+                placeholder: @tr("No profile");
+                options: Backend.profiles;
+                current: Backend.profile;
+                enabled: Backend.daemon-connected && Backend.profiles.length > 0;
+                selected(i) => { Backend.select-profile(i); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: Backend.profile < 0 ? @tr("Save…") : @tr("Save");
+                icon: @image-url("icons/save.svg");
+                enabled: Backend.daemon-connected && (Backend.profile < 0 || Backend.profile-modified);
+                clicked => { Backend.save-profile(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("icons/add.svg");
+                label: @tr("Save as new profile");
+                enabled: Backend.daemon-connected;
+                clicked => { Backend.dialog = Dialog.save-as; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("icons/rename.svg");
+                label: @tr("Rename profile");
+                enabled: Backend.daemon-connected && Backend.profile >= 0;
+                clicked => { Backend.dialog = Dialog.rename; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("icons/delete.svg");
+                label: @tr("Delete profile");
+                enabled: Backend.daemon-connected && Backend.profile >= 0;
+                clicked => { Backend.dialog = Dialog.delete; }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if Backend.active-device != "": VerticalLayout {
+            alignment: center;
+            max-width: 280px;
+            Label { text: Backend.active-device; font-size: 13px; horizontal-alignment: right; }
+            Label {
+                text: Backend.active-device-assigned ? @tr("Always uses this profile") : @tr("Use this profile for this device");
+                color: Theme.scheme.on-surface-variant;
+                font-size: Theme.label;
+                horizontal-alignment: right;
+            }
+        }
+        if Backend.active-device != "": VerticalLayout {
+            alignment: center;
+            Switch {
+                label: @tr("Use this profile for this device");
+                checked: Backend.active-device-assigned;
+                enabled: Backend.active-device-assigned || Backend.profile >= 0;
+                toggled(on) => { Backend.set-active-device-assigned(on); }
+            }
+        }
+    }
+}
+
+// Modal question above everything else.
+component DialogLayer inherits Rectangle {
+    property <bool> asks-name: Backend.dialog == Dialog.save-as || Backend.dialog == Dialog.rename;
+    property <bool> is-rename: Backend.dialog == Dialog.rename;
+    property <string> name: input.text;
+    property <bool> taken: root.asks-name && Backend.profile-exists(root.name)
+        && !(root.is-rename && root.name == Backend.profile-name);
+    property <bool> valid: !root.asks-name || (root.name != "" && !(root.is-rename && root.taken));
+
+    function confirm() {
+        if root.valid { Backend.confirm-dialog(root.name); }
+    }
+
+    background: #000000.with-alpha(0.5);
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                Backend.dialog = Dialog.none;
+                return accept;
+            }
+            if event.text == Key.Return {
+                root.confirm();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            width: 420px;
+            height: content.preferred-height;
+            border-radius: 28px;
+            background: Theme.scheme.surface-container-high;
+            content := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Label {
+                    text: Backend.dialog == Dialog.save-as ? @tr("Save as new profile")
+                        : Backend.dialog == Dialog.rename ? @tr("Rename profile")
+                        : Backend.dialog == Dialog.delete ? @tr("Delete profile?")
+                        : @tr("Discard changes?");
+                    font-size: Theme.headline;
+                }
+                if !root.asks-name: Label {
+                    text: Backend.dialog == Dialog.delete
+                        ? @tr("“{}” is removed for good, also from the devices that use it.", Backend.profile-name)
+                        : @tr("The current settings are not saved in a profile and would be lost.");
+                    color: Theme.scheme.on-surface-variant;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    visible: root.asks-name;
+                    height: root.asks-name ? 48px : 0px;
+                    border-radius: 8px;
+                    border-width: input.has-focus ? 2px : 1px;
+                    border-color: input.has-focus ? Theme.scheme.primary : Theme.scheme.outline;
+                    input := TextInput {
+                        x: 14px;
+                        width: parent.width - 28px;
+                        height: parent.height;
+                        enabled: root.asks-name;
+                        color: Theme.scheme.on-surface;
+                        selection-background-color: Theme.scheme.primary;
+                        selection-foreground-color: Theme.scheme.on-primary;
+                        font-size: 16px;
+                        single-line: true;
+                        vertical-alignment: center;
+                        accessible-role: text-input;
+                        accessible-label: @tr("Profile name");
+                        accessible-value: self.text;
+                        accessible-action-set-value(v) => { self.text = v; }
+                        accepted => { root.confirm(); }
+                    }
+                }
+                if root.asks-name: Label {
+                    height: 16px;
+                    text: !root.taken ? ""
+                        : root.is-rename ? @tr("This name is already taken.")
+                        : @tr("This replaces the existing profile of that name.");
+                    color: Theme.scheme.error;
+                    font-size: Theme.label;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button {
+                        text: @tr("Cancel");
+                        style: ButtonStyle.text;
+                        clicked => { Backend.dialog = Dialog.none; }
+                    }
+                    Button {
+                        text: Backend.dialog == Dialog.delete ? @tr("Delete")
+                            : Backend.dialog == Dialog.discard ? @tr("Discard")
+                            : Backend.dialog == Dialog.rename ? @tr("Rename")
+                            : root.taken ? @tr("Replace")
+                            : @tr("Save");
+                        style: ButtonStyle.filled;
+                        enabled: root.valid;
+                        clicked => { root.confirm(); }
+                    }
+                }
+            }
+        }
+    }
+    init => {
+        if root.asks-name {
+            input.text = root.is-rename ? Backend.profile-name : "";
+            input.focus();
+            input.select-all();
+        } else {
+            keys.focus();
+        }
+    }
+}
 
 component EqualizerPanel inherits HorizontalLayout {
     spacing: 16px;
@@ -481,6 +674,65 @@ component SettingsPage inherits ScrollView {
                 }
             }
         }
+        if Backend.devices.length > 0: Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Label { text: @tr("Output devices"); font-size: Theme.title; font-weight: 600; }
+                Label {
+                    text: @tr("A device with its own profile switches to it as soon as it is used. All others share one sound.");
+                    color: Theme.scheme.on-surface-variant;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+                for device[d] in Backend.devices: HorizontalLayout {
+                    spacing: 14px;
+                    height: 44px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("icons/headphones.svg");
+                            width: 24px;
+                            height: 24px;
+                            colorize: device.active ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: device.label; }
+                        Label {
+                            text: device.active ? @tr("In use")
+                                : device.connected ? @tr("Connected")
+                                : @tr("Not connected");
+                            color: device.active ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+                            font-size: Theme.label;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Dropdown {
+                            width: 220px;
+                            label: device.label;
+                            placeholder: @tr("No own profile");
+                            options: Backend.profiles;
+                            current: device.profile;
+                            enabled: Backend.profiles.length > 0;
+                            selected(i) => { Backend.assign-profile(d, i); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: @image-url("icons/close.svg");
+                            label: @tr("Remove assignment");
+                            enabled: device.profile >= 0;
+                            clicked => { Backend.assign-profile(d, -1); }
+                        }
+                    }
+                }
+            }
+        }
         Card {
             VerticalLayout {
                 padding: 20px;
@@ -489,7 +741,7 @@ component SettingsPage inherits ScrollView {
                 Label {
                     text: !Backend.daemon-connected ? @tr("Not running. Changes are not saved.")
                         : Backend.daemon-has-audio ? @tr("Running, version {}.", Backend.daemon-version)
-                        : @tr("Running, version {}. Settings are saved, but this version does not process audio yet.", Backend.daemon-version);
+                        : @tr("Running, version {}, but PipeWire is not available.", Backend.daemon-version);
                     color: Theme.scheme.on-surface-variant;
                     wrap: word-wrap;
                     overflow: clip;
@@ -514,6 +766,11 @@ component Snackbar inherits Rectangle {
         : Backend.notice == Notice.cannot-read ? @tr("Cannot read {}", Backend.notice-detail)
         : Backend.notice == Notice.cannot-write ? @tr("Cannot save {}", Backend.notice-detail)
         : Backend.notice == Notice.band-limit ? @tr("No more than {} bands are possible", Backend.notice-count)
+        : Backend.notice == Notice.profile-saved ? @tr("Saved {}", Backend.notice-detail)
+        : Backend.notice == Notice.name-taken ? @tr("This name is already taken.")
+        : Backend.notice == Notice.invalid-name ? @tr("This name cannot be used.")
+        : Backend.notice == Notice.profile-missing ? @tr("This profile or device no longer exists.")
+        : Backend.notice == Notice.service-error ? @tr("The background service reports: {}", Backend.notice-detail)
         : "";
 
     in property <length> available-width;
@@ -554,7 +811,7 @@ export component AppWindow inherits Window {
     preferred-width: 1180px;
     preferred-height: 800px;
     min-width: 1020px;
-    min-height: 640px;
+    min-height: 660px;
     background: Theme.scheme.surface;
 
     property <bool> dark: Theme.dark;
@@ -617,19 +874,41 @@ export component AppWindow inherits Window {
                 }
                 Label {
                     visible: !Backend.daemon-has-audio;
-                    text: Backend.daemon-connected ? @tr("Preview: audio is not processed yet") : @tr("Preview: background service not running");
-                    color: Theme.scheme.on-surface-variant;
+                    width: Backend.daemon-has-audio ? 0px : self.preferred-width;
+                    text: Backend.daemon-connected ? @tr("PipeWire is not available") : @tr("Background service not running");
+                    color: Theme.scheme.error;
                     font-size: 13px;
+                }
+                if Backend.daemon-has-audio: Meter {
+                    text: @tr("In");
+                    label: @tr("Input level");
+                    left: Backend.input-level.left;
+                    right: Backend.input-level.right;
+                    peak: Backend.input-level.peak;
+                }
+                if Backend.daemon-has-audio: Meter {
+                    text: @tr("Out");
+                    label: @tr("Output level");
+                    left: Backend.output-level.left;
+                    right: Backend.output-level.right;
+                    peak: Backend.output-level.peak;
+                }
+                Rectangle { width: 4px; }
+                Label {
+                    text: Backend.dsp-enabled ? @tr("DSP on") : @tr("Bypassed");
+                    color: Backend.dsp-enabled ? Theme.scheme.on-surface : Theme.scheme.on-surface-variant;
+                    font-weight: 500;
                 }
                 VerticalLayout {
                     alignment: center;
                     Switch {
-                        label: @tr("Equalizer on");
+                        label: @tr("DSP on");
                         checked: Backend.dsp-enabled;
                         toggled(on) => { Backend.set-dsp-enabled(on); }
                     }
                 }
             }
+            if root.page != 2: ProfileBar { }
             if root.page != 2: Card {
                 vertical-stretch: 1;
                 VerticalLayout {
@@ -643,4 +922,5 @@ export component AppWindow inherits Window {
         }
     }
     Snackbar { available-width: root.width - 48px; y: parent.height - self.height - 24px; }
+    if Backend.dialog != Dialog.none: DialogLayer { }
 }

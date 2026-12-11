@@ -113,6 +113,7 @@ export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <color> ink: Theme.scheme.on-surface-variant;
+    in property <bool> enabled: true;
     callback clicked;
 
     width: 40px;
@@ -120,17 +121,24 @@ export component IconButton inherits Rectangle {
     border-radius: 20px;
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
 
     StateLayer {
         border-radius: root.border-radius;
-        hovered: touch.has-hover;
+        hovered: touch.has-hover && root.enabled;
         pressed: touch.pressed;
         tint: root.ink;
     }
     FocusRing { active: focus.has-focus; radius: root.border-radius; }
-    Image { source: root.icon; colorize: root.ink; width: 22px; height: 22px; }
+    Image {
+        source: root.icon;
+        colorize: root.ink.with-alpha(root.enabled ? 1 : 0.38);
+        width: 22px;
+        height: 22px;
+    }
     focus := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " {
                 root.clicked();
@@ -148,6 +156,7 @@ export component IconButton inherits Rectangle {
 export component Switch inherits Rectangle {
     in property <bool> checked;
     in property <string> label;
+    in property <bool> enabled: true;
     callback toggled(checked: bool);
 
     width: 52px;
@@ -157,12 +166,14 @@ export component Switch inherits Rectangle {
     border-width: root.checked ? 0px : 2px;
     border-color: Theme.scheme.outline;
     animate background { duration: Theme.motion; }
+    opacity: root.enabled ? 1 : 0.38;
 
     accessible-role: switch;
+    accessible-enabled: root.enabled;
     accessible-label: root.label;
     accessible-checkable: true;
     accessible-checked: root.checked;
-    accessible-action-default => { root.toggled(!root.checked); }
+    accessible-action-default => { if root.enabled { root.toggled(!root.checked); } }
 
     FocusRing { active: focus.has-focus; radius: root.border-radius; }
     handle := Rectangle {
@@ -175,6 +186,7 @@ export component Switch inherits Rectangle {
         animate x, size { duration: Theme.motion; easing: ease-out; }
     }
     focus := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " {
                 root.toggled(!root.checked);
@@ -183,6 +195,7 @@ export component Switch inherits Rectangle {
             return reject;
         }
         touch := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
             clicked => { root.toggled(!root.checked); }
         }
@@ -516,17 +529,25 @@ export component Dropdown inherits Rectangle {
     in property <[string]> options;
     in property <int> current;
     in property <string> label;
+    // Shown while `current` is not an option.
+    in property <string> placeholder;
+    in property <bool> enabled: true;
     callback selected(index: int);
 
+    property <bool> has-current: root.current >= 0 && root.current < root.options.length;
+    property <string> shown: root.has-current ? root.options[root.current] : root.placeholder;
+
+    opacity: root.enabled ? 1 : 0.38;
     height: 40px;
     min-width: 140px;
     border-radius: 12px;
     background: Theme.scheme.surface-container-high;
     accessible-role: combobox;
     accessible-label: root.label;
-    accessible-value: root.options[root.current];
+    accessible-value: root.shown;
+    accessible-enabled: root.enabled;
     accessible-expandable: true;
-    accessible-action-default => { menu.show(); }
+    accessible-action-default => { if root.enabled { menu.show(); } }
 
     StateLayer {
         border-radius: root.border-radius;
@@ -538,7 +559,11 @@ export component Dropdown inherits Rectangle {
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 8px;
-        Label { text: root.options[root.current]; horizontal-stretch: 1; }
+        Label {
+            text: root.shown;
+            color: root.has-current ? Theme.scheme.on-surface : Theme.scheme.on-surface-variant;
+            horizontal-stretch: 1;
+        }
         VerticalLayout {
             alignment: center;
             Image {
@@ -550,6 +575,7 @@ export component Dropdown inherits Rectangle {
         }
     }
     focus := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " {
                 menu.show();
@@ -566,6 +592,7 @@ export component Dropdown inherits Rectangle {
             return reject;
         }
         touch := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
             clicked => { menu.show(); }
         }
@@ -574,32 +601,85 @@ export component Dropdown inherits Rectangle {
         x: 0;
         y: root.height + 4px;
         width: root.width;
+        height: min(root.options.length * 38px + 12px, 316px);
         Rectangle {
             background: Theme.scheme.surface-container-highest;
             border-radius: 12px;
             border-width: 1px;
             border-color: Theme.scheme.outline-variant;
-            VerticalLayout {
-                padding: 6px;
-                for option[i] in root.options: Rectangle {
-                    height: 38px;
-                    border-radius: 8px;
-                    background: i == root.current ? Theme.scheme.secondary-container : transparent;
-                    StateLayer {
+            clip: true;
+            Flickable {
+                content-height: root.options.length * 38px + 12px;
+                VerticalLayout {
+                    padding: 6px;
+                    for option[i] in root.options: Rectangle {
+                        height: 38px;
                         border-radius: 8px;
-                        hovered: item-touch.has-hover;
-                        pressed: item-touch.pressed;
-                        tint: Theme.scheme.on-surface;
+                        background: i == root.current ? Theme.scheme.secondary-container : transparent;
+                        StateLayer {
+                            border-radius: 8px;
+                            hovered: item-touch.has-hover;
+                            pressed: item-touch.pressed;
+                            tint: Theme.scheme.on-surface;
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Label { text: option; }
+                        }
+                        item-touch := TouchArea { clicked => { root.selected(i); } }
                     }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        Label { text: option; }
-                    }
-                    item-touch := TouchArea { clicked => { root.selected(i); } }
                 }
             }
         }
+    }
+}
+
+// Stereo peak meter with a scale from -60 to 0 dBFS.
+export component Meter inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> label;
+    in property <float> left: -100;
+    in property <float> right: -100;
+    in property <float> peak: -100;
+
+    property <string> reading: root.peak > -60 ? root.peak.to-fixed(1) : "–∞";
+
+    spacing: 8px;
+    horizontal-stretch: 0;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    accessible-value: root.reading;
+    Label {
+        text: root.text;
+        color: Theme.scheme.on-surface-variant;
+        font-size: Theme.label;
+        horizontal-stretch: 0;
+    }
+    VerticalLayout {
+        width: 96px;
+        alignment: center;
+        spacing: 3px;
+        for level in [root.left, root.right]: Rectangle {
+            width: 96px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Theme.scheme.surface-container-highest;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp((level + 60) / 60, 0, 1);
+                border-radius: 2.5px;
+                background: root.peak > 0 ? Theme.scheme.error : Theme.scheme.primary;
+            }
+        }
+    }
+    Label {
+        // Keeps the neighbours still while the number changes.
+        width: 52px;
+        text: root.reading + " dB";
+        color: root.peak > 0 ? Theme.scheme.error : Theme.scheme.on-surface-variant;
+        font-size: Theme.label;
+        horizontal-alignment: TextHorizontalAlignment.right;
     }
 }
 

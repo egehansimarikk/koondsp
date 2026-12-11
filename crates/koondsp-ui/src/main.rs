@@ -3,6 +3,7 @@
 
 mod app;
 mod daemon;
+mod meter;
 mod plot;
 mod settings;
 #[cfg(feature = "snapshot")]

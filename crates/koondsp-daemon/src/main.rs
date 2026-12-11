@@ -1,15 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Kōon DSP background service.
 //!
-//! Currently this owns the DSP settings and profiles and serves them over a Unix socket. The
-//! PipeWire audio backend is not part of it yet, and [`AudioStatus::Unavailable`] tells clients.
+//! Threads and what they do:
+//!
+//! * The main thread runs the PipeWire event loop and follows devices ([`audio`]).
+//! * PipeWire's own real-time thread runs the DSP engine. It shares no lock with anything else.
+//! * One thread accepts clients, and each client has a thread ([`server`]).
+//! * One thread writes changed settings to disk with a short delay.
+//! * One thread waits for termination signals.
 
+mod audio;
 mod server;
+mod session;
 mod store;
 
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::PathBuf,
+    process::{self, ExitCode},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
+    time::Duration,
+};
 
+use session::Session;
+use signal_hook::{
+    consts::{SIGINT, SIGTERM},
+    iterator::Signals,
+};
 use store::Store;
+
+/// Dragging a slider changes the settings many times per second; the disk need not see that.
+const SAVE_INTERVAL: Duration = Duration::from_millis(500);
 
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
@@ -37,12 +59,44 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let socket = koondsp_ipc::socket_path().ok_or("XDG_RUNTIME_DIR is not set")?;
     let config = config_dir().ok_or("neither XDG_CONFIG_HOME nor HOME is set")?;
-    let store = Store::open(config)?;
+    let (store, persistent) = Store::open(config)?;
+    let session = Arc::new(Mutex::new(Session::new(store, persistent)));
+
     let listener = server::bind(&socket)?;
     eprintln!("koondsp-daemon: listening on {}", socket.display());
-    eprintln!("koondsp-daemon: no audio backend in this version, system audio is not processed");
-    server::serve(&listener, store);
-    Ok(())
+    let serving = Arc::clone(&session);
+    thread::spawn(move || server::serve(&listener, &serving));
+
+    let saving = Arc::clone(&session);
+    thread::spawn(move || {
+        loop {
+            thread::sleep(SAVE_INTERVAL);
+            save(&saving);
+        }
+    });
+
+    let mut signals = Signals::new([SIGTERM, SIGINT])?;
+    let terminating = Arc::clone(&session);
+    thread::spawn(move || {
+        if signals.forever().next().is_some() {
+            save(&terminating);
+            let _ = std::fs::remove_file(socket);
+            process::exit(0);
+        }
+    });
+
+    audio::run(&session)
+}
+
+fn save(session: &Mutex<Session>) {
+    if let Err(e) = lock(session).save() {
+        eprintln!("koondsp-daemon: cannot save settings: {e}");
+    }
+}
+
+/// Locks the session. Its data stays valid even if another thread panicked while holding it.
+fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
+    session.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn config_dir() -> Option<PathBuf> {

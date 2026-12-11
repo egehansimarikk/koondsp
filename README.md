@@ -5,27 +5,30 @@
 <h1 align="center">Kōon DSP</h1>
 
 <p align="center">
-  Parametric equalizer and automatic headphone correction for Linux, made for Kōon OS.
+  System-wide parametric equalizer and automatic headphone correction for Linux, made for Kōon OS.
 </p>
 
 <p align="center">
   <a href="https://github.com/egehansimarikk/koondsp/actions/workflows/ci.yml"><img src="https://github.com/egehansimarikk/koondsp/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/Rust-1.97%2B-orange?logo=rust" alt="Rust 1.97 or newer">
-  <img src="https://img.shields.io/badge/PipeWire-planned-lightgrey" alt="PipeWire: planned">
+  <img src="https://img.shields.io/badge/PipeWire-native-brightgreen" alt="Native PipeWire support">
 </p>
 
 ![AutoEQ page with a measured, target and predicted frequency response](assets/screenshots/autoeq.png)
-
-> [!IMPORTANT]
-> **Kōon DSP does not change your system's sound yet.** This version designs, imports and exports
-> equalizers. The PipeWire backend that applies them is the next milestone. Until then, export your
-> preset and load it in any program that reads Equalizer APO files.
 
 ## Features
 
 **Available now**
 
+- **Processes all sound** through a native PipeWire filter. It stays out of the way of your volume
+  keys and output selection, runs at the sample rate of the hardware, and if its service stops, sound
+  simply goes straight to the output.
+- **A profile for each output.** Plug in your headphones and their equalizer is active; switch back to
+  the speakers and theirs returns. Headphone jack and built-in speakers count as separate outputs.
+- **Changes without clicks**, also while you drag a filter during playback.
+- **Limiter** that catches peaks above -0.1 dBFS. It looks 1.5 ms ahead, which is the only delay added.
+- **Input and output meters**, and a bypass switch for comparing.
 - **AutoEQ generator.** Fits 5 to 12 filters that bring a measured frequency response to a target,
   within your limits for boost and Q. It takes about a tenth of a second.
 - **Targets included:** Harman IE 2019, Harman OE 2018, IEF Neutral 2023 and diffuse field
@@ -41,9 +44,7 @@
 
 **Planned**
 
-- System-wide processing through PipeWire, and a profile for each output device
-- Limiter, crossfeed, stereo width, bass boost, convolver and graphic equalizer
-- Saved profiles in the interface (the background service supports them already)
+- Crossfeed, stereo width, bass boost, convolver and graphic equalizer
 - AutoEQ JSON and CSV presets, tray icon, Flatpak
 
 ## Installation
@@ -58,9 +59,15 @@ Replace `VERSION` with the version you downloaded.
 | Any, without installing | `chmod +x koondsp-VERSION-x86_64.AppImage && ./koondsp-VERSION-x86_64.AppImage` |
 | Any, from the archive | `sudo tar -C / -xzf koondsp-VERSION-x86_64.tar.gz` |
 
-The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13).
+The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13) and PipeWire.
 
-Then start the background service, which stores your settings. The AppImage does this by itself.
+> [!NOTE]
+> Automatic routing needs **WirePlumber 0.5 or newer** (`wireplumber --version`). Ubuntu 24.04 and
+> Debian 12 have 0.4. There, *Kōon DSP Virtual Sink* is an ordinary output that you have to select
+> in the sound settings yourself.
+
+Then start the background service, which processes the sound. The AppImage does this by itself for as
+long as its window is open.
 
 ```sh
 systemctl --user enable --now koondsp-daemon
@@ -82,18 +89,20 @@ RUN dnf install -y /tmp/koondsp.rpm && rm /tmp/koondsp.rpm \
    and a target must match the type of measurement rig (see
    [the notes on the bundled targets](crates/koondsp-autoeq/targets/README.md)).
 3. Select **Generate equalizer**, then adjust the result on the **Equalizer** page if you like.
-4. Select **Export…** to save it as an Equalizer APO file.
+4. Save it as a profile. Turn on **Use this profile for this device** to have it applied whenever
+   this output is in use. Assignments for all outputs are under **Settings**.
 
 Measurements above 10 kHz depend heavily on how the headphone sat on the rig. The correction therefore
 fades out there unless you turn that off.
 
 ## Building
 
-You need Rust 1.97 or newer, a C compiler, `pkg-config` and the fontconfig headers:
+You need Rust 1.97 or newer, a C compiler, libclang, `pkg-config` and the headers of fontconfig and
+PipeWire:
 
 ```sh
-sudo dnf install gcc pkgconf-pkg-config fontconfig-devel      # Fedora
-sudo apt install gcc pkg-config libfontconfig-dev             # Debian, Ubuntu
+sudo dnf install gcc clang pkgconf-pkg-config fontconfig-devel pipewire-devel   # Fedora
+sudo apt install gcc libclang-dev pkg-config libfontconfig-dev libpipewire-0.3-dev   # Debian, Ubuntu
 
 cargo build --release
 ./target/release/koondsp-daemon &
@@ -106,6 +115,8 @@ Checks that also run in CI:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
+# Plays, switches and records in a private PipeWire session, never in yours
+cargo test -p koondsp-daemon --test pipewire -- --ignored
 ```
 
 Useful while developing:
@@ -127,7 +138,10 @@ scripts/render-icons.sh
 flowchart LR
     ui["koondsp-ui<br>Slint interface"] -- "JSON over Unix socket" --> daemon["koondsp-daemon<br>systemd user service"]
     daemon --> files[("~/.config/koondsp<br>TOML files")]
-    daemon -. planned .-> pw["PipeWire"]
+    apps["Applications"] --> sink["Kōon DSP<br>Virtual Sink"]
+    sink --> engine["DSP engine<br>real-time thread"] --> out["Current output"]
+    daemon -- "lock-free snapshots" --> engine
+    engine -- "peaks" --> daemon
     ui --> autoeq["koondsp-autoeq<br>curve fitting"]
     autoeq --> core["koondsp-core<br>filter math, presets"]
     ui --> core
@@ -136,10 +150,10 @@ flowchart LR
 
 | Crate | Contents |
 | --- | --- |
-| `koondsp-core` | Biquad filters, response calculation, automatic preamp, Equalizer APO files |
+| `koondsp-core` | Biquad filters, real-time engine, limiter, response calculation, Equalizer APO files |
 | `koondsp-autoeq` | Curve parsing, alignment and smoothing, bundled targets, Levenberg–Marquardt solver |
 | `koondsp-ipc` | Messages between interface and service, with a blocking client |
-| `koondsp-daemon` | Stores the current settings and profiles |
+| `koondsp-daemon` | PipeWire streams, output detection, profiles and settings |
 | `koondsp-ui` | Interface, themes, plot geometry and translations |
 
 ## Releasing

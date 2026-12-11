@@ -1,0 +1,576 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Decides which sound applies: keeps the state, reacts to clients and device changes, and
+//! passes the result on to the audio engine.
+//!
+//! There is one *general* sound and, for every device with an assigned profile, a separate one.
+//! Whenever the output changes, the sound belonging to it takes effect. Because they are kept
+//! apart, going back to another device brings back exactly what was set there.
+
+use std::time::{Duration, Instant};
+
+use koondsp_core::{
+    Preset,
+    engine::{self, Controls, Engine},
+};
+use koondsp_ipc::{AudioStatus, Device, Meters, Request, Response, State};
+
+use crate::store::{Assignment, Persistent, Store, StoreError, validate};
+
+/// Polls within this time share one reading, so that several clients all see every peak.
+const METER_INTERVAL: Duration = Duration::from_millis(25);
+
+/// An output as reported by the audio backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug)]
+pub struct Session {
+    store: Store,
+    persistent: Persistent,
+    /// Whether `persistent` differs from the file.
+    unsaved: bool,
+    revision: u64,
+
+    preset: Preset,
+    /// Profile in use together with its saved content.
+    profile: Option<(String, Preset)>,
+
+    outputs: Vec<Output>,
+    active: Option<String>,
+
+    audio: AudioStatus,
+    controls: Option<Controls>,
+    meters: Meters,
+    meters_read: Option<Instant>,
+}
+
+impl Session {
+    pub fn new(store: Store, persistent: Persistent) -> Self {
+        let mut session = Self {
+            store,
+            persistent,
+            unsaved: false,
+            revision: 1,
+            preset: Preset::default(),
+            profile: None,
+            outputs: Vec::new(),
+            active: None,
+            audio: AudioStatus::Unavailable,
+            controls: None,
+            meters: Meters::default(),
+            meters_read: None,
+        };
+        session.apply_sound_for_output();
+        session
+    }
+
+    /// Creates an engine for a new connection to the audio server. It starts with the current
+    /// sound and replaces any earlier one.
+    pub fn connect_engine(&mut self) -> Engine {
+        let (controls, engine) = engine::create();
+        self.controls = Some(controls);
+        self.update_engine();
+        engine
+    }
+
+    pub fn set_audio_status(&mut self, status: AudioStatus) {
+        if self.audio != status {
+            self.audio = status;
+            self.revision += 1;
+        }
+        if status == AudioStatus::Unavailable {
+            self.controls = None;
+            self.set_outputs(Vec::new(), None);
+        }
+    }
+
+    /// Takes note of the connected outputs and of the one in use.
+    pub fn set_outputs(&mut self, outputs: Vec<Output>, active: Option<String>) {
+        if self.outputs == outputs && self.active == active {
+            return;
+        }
+        self.outputs = outputs;
+        self.revision += 1;
+        if self.active != active {
+            self.active = active;
+            self.apply_sound_for_output();
+        }
+    }
+
+    pub fn respond(&mut self, request: Request) -> Result<Response, StoreError> {
+        match request {
+            Request::Poll => {
+                return Ok(Response::Live {
+                    revision: self.revision,
+                    meters: self.read_meters(),
+                });
+            }
+            Request::GetState => {}
+            Request::SetEnabled { enabled } => {
+                self.persistent.enabled = enabled;
+                self.changed();
+            }
+            Request::SetPreset { preset } => {
+                validate(&preset)?;
+                self.set_preset(preset);
+            }
+            Request::SelectProfile { name } => self.select_profile(name)?,
+            Request::SaveProfile {
+                name,
+                preset,
+                replace,
+            } => {
+                self.store.save_profile(&name, &preset, replace)?;
+                self.select_profile(name)?;
+            }
+            Request::RenameProfile { from, to } => self.rename_profile(&from, &to)?,
+            Request::DeleteProfile { name } => self.delete_profile(&name)?,
+            Request::AssignProfile { device, profile } => self.assign(&device, profile)?,
+        }
+        Ok(Response::State {
+            state: self.snapshot()?,
+        })
+    }
+
+    /// Writes pending changes to disk.
+    pub fn save(&mut self) -> Result<(), StoreError> {
+        if self.unsaved {
+            self.store.write_state(&self.persistent)?;
+            self.unsaved = false;
+        }
+        Ok(())
+    }
+
+    fn snapshot(&self) -> Result<State, StoreError> {
+        let connected = self.outputs.iter().map(|output| Device {
+            id: output.id.clone(),
+            label: output.label.clone(),
+            connected: true,
+            active: self.active.as_ref() == Some(&output.id),
+            profile: self
+                .persistent
+                .devices
+                .get(&output.id)
+                .map(|a| a.profile.clone()),
+        });
+        let absent = self
+            .persistent
+            .devices
+            .iter()
+            .filter(|(id, _)| self.outputs.iter().all(|o| o.id != **id))
+            .map(|(id, assignment)| Device {
+                id: id.clone(),
+                label: assignment.label.clone(),
+                connected: false,
+                active: false,
+                profile: Some(assignment.profile.clone()),
+            });
+        Ok(State {
+            revision: self.revision,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            audio: self.audio,
+            enabled: self.persistent.enabled,
+            preset: self.preset.clone(),
+            profile: self.profile.as_ref().map(|(name, _)| name.clone()),
+            modified: self
+                .profile
+                .as_ref()
+                .is_some_and(|(_, saved)| *saved != self.preset),
+            profiles: self.store.profiles()?,
+            devices: connected.chain(absent).collect(),
+        })
+    }
+
+    /// Assignment of the device in use.
+    fn active_assignment(&mut self) -> Option<&mut Assignment> {
+        self.persistent.devices.get_mut(self.active.as_ref()?)
+    }
+
+    /// Loads what belongs to the current output: its own sound, or else the general one.
+    fn apply_sound_for_output(&mut self) {
+        if let Some(assignment) = self.active_assignment() {
+            let Assignment {
+                profile, unsaved, ..
+            } = assignment.clone();
+            match self.store.load_profile(&profile) {
+                Ok(saved) => {
+                    self.preset = unsaved.unwrap_or_else(|| saved.clone());
+                    self.profile = Some((profile, saved));
+                    self.changed();
+                    return;
+                }
+                Err(e) => eprintln!("koondsp-daemon: cannot use assigned profile: {e}"),
+            }
+        }
+        let general = &self.persistent.general;
+        self.preset = general.preset.clone();
+        self.profile = general.profile.clone().and_then(|name| {
+            let saved = self.store.load_profile(&name).ok()?;
+            Some((name, saved))
+        });
+        self.changed();
+    }
+
+    fn set_preset(&mut self, preset: Preset) {
+        self.preset = preset.clone();
+        let differs = self.profile.as_ref().is_none_or(|(_, p)| *p != preset);
+        match self.active_assignment() {
+            Some(assignment) => assignment.unsaved = differs.then_some(preset),
+            None => self.persistent.general.preset = preset,
+        }
+        self.changed();
+    }
+
+    fn select_profile(&mut self, name: String) -> Result<(), StoreError> {
+        let saved = self.store.load_profile(&name)?;
+        if let Some(assignment) = self.active_assignment() {
+            assignment.profile = name;
+            assignment.unsaved = None;
+        } else {
+            self.persistent.general.profile = Some(name);
+            self.persistent.general.preset = saved;
+        }
+        self.apply_sound_for_output();
+        Ok(())
+    }
+
+    fn rename_profile(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        self.store.rename_profile(from, to)?;
+        let general = self.persistent.general.profile.iter_mut();
+        let assigned = self.persistent.devices.values_mut().map(|a| &mut a.profile);
+        for name in general.chain(assigned).filter(|name| *name == from) {
+            to.clone_into(name);
+        }
+        self.apply_sound_for_output();
+        Ok(())
+    }
+
+    /// Deletes a profile and all references to it. What is playing right now keeps playing,
+    /// unless it belonged to the current device; then the general sound returns.
+    fn delete_profile(&mut self, name: &str) -> Result<(), StoreError> {
+        self.store.delete_profile(name)?;
+        self.persistent.general.profile.take_if(|p| p == name);
+        self.persistent.devices.retain(|_, a| a.profile != name);
+        self.apply_sound_for_output();
+        Ok(())
+    }
+
+    fn assign(&mut self, device: &str, profile: Option<String>) -> Result<(), StoreError> {
+        let is_active = self.active.as_deref() == Some(device);
+        let Some(profile) = profile else {
+            self.persistent.devices.remove(device);
+            self.unsaved = true;
+            self.revision += 1;
+            if is_active {
+                self.apply_sound_for_output();
+            }
+            return Ok(());
+        };
+
+        self.store.load_profile(&profile)?;
+        let label = self
+            .outputs
+            .iter()
+            .find(|o| o.id == device)
+            .map(|o| o.label.clone())
+            .or_else(|| self.persistent.devices.get(device).map(|a| a.label.clone()))
+            .ok_or_else(|| StoreError::NotFound(device.to_owned()))?;
+        // Assigning the profile that is playing must not discard unsaved changes to it.
+        let unsaved = match &self.profile {
+            Some((name, saved)) if is_active && *name == profile && *saved != self.preset => {
+                Some(self.preset.clone())
+            }
+            _ => None,
+        };
+        self.persistent.devices.insert(
+            device.to_owned(),
+            Assignment {
+                label,
+                profile,
+                unsaved,
+            },
+        );
+        self.unsaved = true;
+        self.revision += 1;
+        if is_active {
+            self.apply_sound_for_output();
+        }
+        Ok(())
+    }
+
+    fn changed(&mut self) {
+        self.unsaved = true;
+        self.revision += 1;
+        self.update_engine();
+    }
+
+    fn update_engine(&mut self) {
+        if let Some(controls) = &mut self.controls {
+            controls.set(&self.preset, self.persistent.enabled);
+        }
+    }
+
+    fn read_meters(&mut self) -> Meters {
+        let is_recent = |read: Instant| read.elapsed() < METER_INTERVAL;
+        if !self.meters_read.is_some_and(is_recent) {
+            let peaks = self.controls.as_ref().map(Controls::take_peaks);
+            let peaks = peaks.unwrap_or_default();
+            self.meters = Meters {
+                input: peaks.input,
+                output: peaks.output,
+            };
+            self.meters_read = Some(Instant::now());
+        }
+        self.meters
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use koondsp_core::{Filter, FilterKind};
+    use tempfile::TempDir;
+
+    const JACK: &str = "alsa#headphones";
+    const BUDS: &str = "bluez_output.AA_BB";
+
+    fn sound(gain: f64) -> Preset {
+        Preset {
+            preamp_db: -gain,
+            filters: vec![Filter::new(FilterKind::Peaking, 1000.0, gain, 1.0)],
+        }
+    }
+
+    fn open(dir: &TempDir) -> Session {
+        let (store, persistent) = Store::open(dir.path().into()).unwrap();
+        Session::new(store, persistent)
+    }
+
+    /// Profiles "A" (1 dB) and "B" (2 dB), general sound 9 dB, jack in use.
+    fn prepared() -> (TempDir, Session) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = open(&dir);
+        for (name, gain) in [("A", 1.0), ("B", 2.0)] {
+            s.store.save_profile(name, &sound(gain), false).unwrap();
+        }
+        ask(&mut s, Request::SetPreset { preset: sound(9.0) });
+        plug(&mut s, &[JACK], Some(JACK));
+        (dir, s)
+    }
+
+    fn ask(s: &mut Session, request: Request) -> State {
+        match s.respond(request).unwrap() {
+            Response::State { state } => state,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn state(s: &mut Session) -> State {
+        ask(s, Request::GetState)
+    }
+
+    fn plug(s: &mut Session, ids: &[&str], active: Option<&str>) {
+        let outputs = ids
+            .iter()
+            .map(|id| Output {
+                id: (*id).into(),
+                label: format!("Label of {id}"),
+            })
+            .collect();
+        s.set_outputs(outputs, active.map(Into::into));
+    }
+
+    fn assign(s: &mut Session, device: &str, profile: Option<&str>) -> State {
+        ask(
+            s,
+            Request::AssignProfile {
+                device: device.into(),
+                profile: profile.map(Into::into),
+            },
+        )
+    }
+
+    fn select(name: &str) -> Request {
+        Request::SelectProfile { name: name.into() }
+    }
+
+    #[test]
+    fn connecting_a_device_loads_its_profile_and_disconnecting_reverts() {
+        let (_dir, mut s) = prepared();
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        let st = assign(&mut s, BUDS, Some("B"));
+        assert_eq!(
+            st.preset,
+            sound(9.0),
+            "assigning to another device is silent"
+        );
+
+        plug(&mut s, &[JACK, BUDS], Some(BUDS));
+        let st = state(&mut s);
+        assert_eq!((st.preset, st.profile.as_deref()), (sound(2.0), Some("B")));
+        assert!(!st.modified);
+        assert!(st.devices[1].active && st.devices[1].profile.as_deref() == Some("B"));
+
+        // There may be no output at all for a moment before the next one takes over.
+        plug(&mut s, &[JACK], None);
+        plug(&mut s, &[JACK], Some(JACK));
+        let st = state(&mut s);
+        assert_eq!((st.preset, st.profile), (sound(9.0), None));
+        // The absent device stays listed, so that its assignment can be changed.
+        assert_eq!(st.devices.len(), 2);
+        assert!(!st.devices[1].connected);
+        assert_eq!(st.devices[1].label, format!("Label of {BUDS}"));
+    }
+
+    #[test]
+    fn routes_of_one_sound_card_have_separate_profiles() {
+        let (_dir, mut s) = prepared();
+        assign(&mut s, JACK, Some("A"));
+        plug(&mut s, &["alsa#speaker"], Some("alsa#speaker"));
+        assert_eq!(state(&mut s).preset, sound(9.0));
+        plug(&mut s, &[JACK], Some(JACK));
+        assert_eq!(state(&mut s).preset, sound(1.0));
+    }
+
+    #[test]
+    fn unsaved_changes_stay_with_their_device() {
+        let (dir, mut s) = prepared();
+        assign(&mut s, JACK, Some("A"));
+        let st = ask(&mut s, Request::SetPreset { preset: sound(5.0) });
+        assert!(st.modified);
+        plug(&mut s, &[BUDS], Some(BUDS));
+        assert_eq!(state(&mut s).preset, sound(9.0));
+        s.save().unwrap();
+
+        let mut s = open(&dir);
+        assert_eq!(state(&mut s).preset, sound(9.0));
+        plug(&mut s, &[JACK], Some(JACK));
+        let st = state(&mut s);
+        assert_eq!(st.preset, sound(5.0));
+        assert!(st.modified);
+        // Going back to the saved values by hand counts as unmodified.
+        let st = ask(&mut s, Request::SetPreset { preset: sound(1.0) });
+        assert!(!st.modified);
+    }
+
+    #[test]
+    fn assigning_the_playing_profile_keeps_unsaved_changes() {
+        let (_dir, mut s) = prepared();
+        ask(&mut s, select("A"));
+        ask(&mut s, Request::SetPreset { preset: sound(4.0) });
+        let st = assign(&mut s, JACK, Some("A"));
+        assert_eq!(st.preset, sound(4.0));
+        assert!(st.modified);
+        assert_eq!(assign(&mut s, JACK, None).preset, sound(4.0));
+    }
+
+    #[test]
+    fn selecting_changes_only_the_sound_in_use() {
+        let (_dir, mut s) = prepared();
+        assign(&mut s, JACK, Some("A"));
+        let st = ask(&mut s, select("B"));
+        assert_eq!(st.preset, sound(2.0));
+        assert_eq!(st.devices[0].profile.as_deref(), Some("B"));
+        plug(&mut s, &[BUDS], Some(BUDS));
+        assert_eq!(state(&mut s).preset, sound(9.0));
+        assert_eq!(ask(&mut s, select("A")).preset, sound(1.0));
+        plug(&mut s, &[JACK], Some(JACK));
+        assert_eq!(state(&mut s).preset, sound(2.0));
+    }
+
+    #[test]
+    fn renaming_and_deleting_follow_all_references() {
+        let (_dir, mut s) = prepared();
+        ask(&mut s, select("A"));
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        assign(&mut s, BUDS, Some("A"));
+        let st = ask(
+            &mut s,
+            Request::RenameProfile {
+                from: "A".into(),
+                to: "C".into(),
+            },
+        );
+        assert_eq!(st.profile.as_deref(), Some("C"));
+        assert_eq!(st.devices[1].profile.as_deref(), Some("C"));
+        assert_eq!(st.profiles, ["B", "C"]);
+
+        let st = ask(&mut s, Request::DeleteProfile { name: "C".into() });
+        assert_eq!((st.preset, st.profile), (sound(1.0), None));
+        assert_eq!(st.devices[1].profile, None);
+    }
+
+    #[test]
+    fn saving_selects_the_profile_and_protects_others() {
+        let (_dir, mut s) = prepared();
+        let save = |name: &str, gain, replace| Request::SaveProfile {
+            name: name.into(),
+            preset: sound(gain),
+            replace,
+        };
+        let st = ask(&mut s, save("New", 7.0, false));
+        assert_eq!(st.profile.as_deref(), Some("New"));
+        assert!(!st.modified);
+        assert!(matches!(
+            s.respond(save("A", 7.0, false)),
+            Err(StoreError::NameTaken(_))
+        ));
+        assert_eq!(state(&mut s).profile.as_deref(), Some("New"));
+        assert_eq!(ask(&mut s, save("A", 7.0, true)).preset, sound(7.0));
+    }
+
+    #[test]
+    fn a_vanished_profile_file_falls_back_to_the_general_sound() {
+        let (dir, mut s) = prepared();
+        assign(&mut s, JACK, Some("A"));
+        std::fs::remove_file(dir.path().join("profiles/A.toml")).unwrap();
+        plug(&mut s, &[BUDS], Some(BUDS));
+        plug(&mut s, &[JACK], Some(JACK));
+        assert_eq!(state(&mut s).preset, sound(9.0));
+    }
+
+    #[test]
+    fn the_engine_receives_every_relevant_change() {
+        let (_dir, mut s) = prepared();
+        let mut engine = s.connect_engine();
+        // Steady output level for a constant input, long after any crossfade. The filters leave
+        // such a signal alone, so only the preamp shows.
+        let mut level_db = || {
+            let mut last = 0.0;
+            for _ in 0..20 {
+                engine.process(48_000.0, 4800, |_| [0.5; 2], |_, [l, _]| last = l);
+            }
+            (f64::from(last) / 0.5).log10() * 20.0
+        };
+        assert!((level_db() + 9.0).abs() < 0.01);
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        assign(&mut s, BUDS, Some("B"));
+        assert!((level_db() + 9.0).abs() < 0.01);
+        plug(&mut s, &[JACK, BUDS], Some(BUDS));
+        assert!((level_db() + 2.0).abs() < 0.01);
+        ask(&mut s, Request::SetEnabled { enabled: false });
+        assert!(level_db().abs() < 1e-6);
+        ask(&mut s, Request::SetEnabled { enabled: true });
+        plug(&mut s, &[JACK], Some(JACK));
+        assert!((level_db() + 9.0).abs() < 0.01);
+
+        let Ok(Response::Live { meters, .. }) = s.respond(Request::Poll) else {
+            panic!("no meters");
+        };
+        assert_eq!(meters.input, [0.5; 2]);
+    }
+
+    #[test]
+    fn revision_changes_exactly_when_the_state_does() {
+        let (_dir, mut s) = prepared();
+        let before = state(&mut s);
+        plug(&mut s, &[JACK], Some(JACK));
+        s.respond(Request::Poll).unwrap();
+        assert_eq!(state(&mut s), before);
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        assert!(state(&mut s).revision > before.revision);
+    }
+}

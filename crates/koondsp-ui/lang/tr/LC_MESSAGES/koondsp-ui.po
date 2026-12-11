@@ -186,9 +186,6 @@ msgstr "Çalışmıyor. Değişiklikler kaydedilmiyor."
 msgid "Running, version {}."
 msgstr "Çalışıyor, sürüm {}."
 
-msgid "Running, version {}. Settings are saved, but this version does not process audio yet."
-msgstr "Çalışıyor, sürüm {}. Ayarlar kaydediliyor ancak bu sürüm henüz ses işlemiyor."
-
 msgid "Kōon DSP {} · free software under GPL-3.0-or-later"
 msgstr "Kōon DSP {} · GPL-3.0-or-later lisanslı özgür yazılım"
 
@@ -222,16 +219,127 @@ msgstr "AutoEQ"
 msgid "Settings"
 msgstr "Ayarlar"
 
-msgid "Preview: audio is not processed yet"
-msgstr "Önizleme: ses henüz işlenmiyor"
-
-msgid "Preview: background service not running"
-msgstr "Önizleme: arka plan hizmeti çalışmıyor"
-
-msgid "Equalizer on"
-msgstr "Ekolayzer açık"
-
 msgid "Imported {}. {n} line was skipped."
 msgid_plural "Imported {}. {n} lines were skipped."
 msgstr[0] "{} içe aktarıldı. {n} satır atlandı."
 msgstr[1] "{} içe aktarıldı. {n} satır atlandı."
+
+msgid "Profile"
+msgstr "Profil"
+
+msgid "No profile"
+msgstr "Profil yok"
+
+msgid "Save…"
+msgstr "Kaydet…"
+
+msgid "Save"
+msgstr "Kaydet"
+
+msgid "Save as new profile"
+msgstr "Yeni profil olarak kaydet"
+
+msgid "Rename profile"
+msgstr "Profili yeniden adlandır"
+
+msgid "Delete profile"
+msgstr "Profili sil"
+
+msgid "Always uses this profile"
+msgstr "Her zaman bu profili kullanır"
+
+msgid "Use this profile for this device"
+msgstr "Bu profili bu aygıt için kullan"
+
+msgid "Delete profile?"
+msgstr "Profil silinsin mi?"
+
+msgid "Discard changes?"
+msgstr "Değişiklikler atılsın mı?"
+
+msgid "“{}” is removed for good, also from the devices that use it."
+msgstr "“{}” kalıcı olarak silinir ve onu kullanan aygıtlardan da kaldırılır."
+
+msgid "The current settings are not saved in a profile and would be lost."
+msgstr "Geçerli ayarlar bir profile kaydedilmedi ve kaybolacak."
+
+msgid "Profile name"
+msgstr "Profil adı"
+
+msgid "This name is already taken."
+msgstr "Bu ad zaten kullanılıyor."
+
+msgid "This replaces the existing profile of that name."
+msgstr "Bu addaki mevcut profilin yerine geçer."
+
+msgid "Cancel"
+msgstr "İptal"
+
+msgid "Delete"
+msgstr "Sil"
+
+msgid "Discard"
+msgstr "Değişiklikleri at"
+
+msgid "Rename"
+msgstr "Yeniden adlandır"
+
+msgid "Replace"
+msgstr "Değiştir"
+
+msgid "Output devices"
+msgstr "Çıkış aygıtları"
+
+msgid "A device with its own profile switches to it as soon as it is used. All others share one sound."
+msgstr "Kendi profili olan bir aygıt kullanılmaya başlandığında o profile geçilir. Diğerlerinin tümü aynı sesi paylaşır."
+
+msgid "In use"
+msgstr "Kullanımda"
+
+msgid "Connected"
+msgstr "Bağlı"
+
+msgid "Not connected"
+msgstr "Bağlı değil"
+
+msgid "No own profile"
+msgstr "Kendi profili yok"
+
+msgid "Remove assignment"
+msgstr "Atamayı kaldır"
+
+msgid "Running, version {}, but PipeWire is not available."
+msgstr "Çalışıyor, sürüm {}, ancak PipeWire kullanılamıyor."
+
+msgid "This name cannot be used."
+msgstr "Bu ad kullanılamaz."
+
+msgid "This profile or device no longer exists."
+msgstr "Bu profil veya aygıt artık yok."
+
+msgid "The background service reports: {}"
+msgstr "Arka plan hizmetinin bildirimi: {}"
+
+msgid "PipeWire is not available"
+msgstr "PipeWire kullanılamıyor"
+
+msgid "Background service not running"
+msgstr "Arka plan hizmeti çalışmıyor"
+
+msgid "In"
+msgstr "Giriş"
+
+msgid "Out"
+msgstr "Çıkış"
+
+msgid "Input level"
+msgstr "Giriş düzeyi"
+
+msgid "Output level"
+msgstr "Çıkış düzeyi"
+
+msgid "DSP on"
+msgstr "DSP açık"
+
+msgid "Bypassed"
+msgstr "Devre dışı"

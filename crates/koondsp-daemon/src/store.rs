@@ -2,19 +2,21 @@
 //! Settings and profiles as TOML files below `~/.config/koondsp`.
 
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
 
 use koondsp_core::Preset;
-use koondsp_ipc::DspState;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("\"{0}\" is not a valid profile name")]
     InvalidName(String),
+    #[error("there already is a profile named \"{0}\"")]
+    NameTaken(String),
     #[error("there is no profile named \"{0}\"")]
     NotFound(String),
     #[error("the settings contain invalid filter values")]
@@ -30,16 +32,52 @@ pub enum StoreError {
     Serialize(#[from] toml::ser::Error),
 }
 
+/// Everything that must survive a restart, apart from the profiles.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Persistent {
+    pub enabled: bool,
+    /// Sound for all devices without an assigned profile.
+    pub general: General,
+    /// Devices with an assigned profile, by [`Device::id`](koondsp_ipc::Device::id).
+    pub devices: BTreeMap<String, Assignment>,
+}
+
+impl Default for Persistent {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            general: General::default(),
+            devices: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub profile: Option<String>,
+    pub preset: Preset,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Assignment {
+    pub label: String,
+    pub profile: String,
+    /// Changes made while the device was in use that have not been saved to the profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsaved: Option<Preset>,
+}
+
 #[derive(Debug)]
 pub struct Store {
     dir: PathBuf,
-    state: DspState,
 }
 
 impl Store {
-    /// Opens the store, creating its directories. A damaged state file is set aside as
-    /// `state.toml.bad`, so that it can neither block the service nor be lost.
-    pub fn open(dir: PathBuf) -> Result<Self, StoreError> {
+    /// Opens the store, creating its directories, and reads the last state. A damaged state file
+    /// is set aside as `state.toml.bad`, so that it can neither block the service nor be lost.
+    pub fn open(dir: PathBuf) -> Result<(Self, Persistent), StoreError> {
         let profiles = dir.join("profiles");
         fs::create_dir_all(&profiles).map_err(io_error(&profiles))?;
 
@@ -50,24 +88,15 @@ impl Store {
                 eprintln!("koondsp-daemon: {e}; using defaults");
                 let backup = dir.join("state.toml.bad");
                 fs::rename(&path, &backup).map_err(io_error(&path))?;
-                DspState::default()
+                Persistent::default()
             }
             Err(e) => return Err(e),
         };
-        Ok(Self { dir, state })
+        Ok((Self { dir }, state))
     }
 
-    pub const fn state(&self) -> &DspState {
-        &self.state
-    }
-
-    pub fn set_state(&mut self, state: DspState) -> Result<(), StoreError> {
-        validate(&state.preset)?;
-        if state != self.state {
-            write(&self.dir.join("state.toml"), &state)?;
-            self.state = state;
-        }
-        Ok(())
+    pub fn write_state(&self, state: &Persistent) -> Result<(), StoreError> {
+        write(&self.dir.join("state.toml"), state)
     }
 
     /// Profile names in alphabetical order.
@@ -93,9 +122,29 @@ impl Store {
         Ok(preset)
     }
 
-    pub fn save_profile(&self, name: &str, preset: &Preset) -> Result<(), StoreError> {
+    pub fn save_profile(
+        &self,
+        name: &str,
+        preset: &Preset,
+        replace: bool,
+    ) -> Result<(), StoreError> {
         validate(preset)?;
-        write(&self.profile_path(name)?, preset)
+        let path = self.profile_path(name)?;
+        if !replace && path.exists() {
+            return Err(StoreError::NameTaken(name.to_owned()));
+        }
+        write(&path, preset)
+    }
+
+    pub fn rename_profile(&self, from: &str, to: &str) -> Result<(), StoreError> {
+        let (old, new) = (self.profile_path(from)?, self.profile_path(to)?);
+        if !old.exists() {
+            return Err(StoreError::NotFound(from.to_owned()));
+        }
+        if new.exists() && from != to {
+            return Err(StoreError::NameTaken(to.to_owned()));
+        }
+        fs::rename(&old, new).map_err(io_error(&old))
     }
 
     pub fn delete_profile(&self, name: &str) -> Result<(), StoreError> {
@@ -124,7 +173,7 @@ fn is_valid_name(name: &str) -> bool {
         && !name.contains(|c: char| c == '/' || c.is_control())
 }
 
-fn validate(preset: &Preset) -> Result<(), StoreError> {
+pub fn validate(preset: &Preset) -> Result<(), StoreError> {
     let ok = preset.preamp_db.is_finite() && preset.filters.iter().all(|f| f.is_valid());
     if ok {
         Ok(())
@@ -175,24 +224,57 @@ mod tests {
     #[test]
     fn state_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path().into()).unwrap();
-        assert_eq!(store.state(), &DspState::default());
-        let state = DspState {
+        let (store, state) = Store::open(dir.path().into()).unwrap();
+        assert_eq!(state, Persistent::default());
+        let state = Persistent {
             enabled: false,
-            preset: preset(),
+            general: General {
+                profile: Some("A".into()),
+                preset: preset(),
+            },
+            devices: BTreeMap::from([(
+                "alsa_output.pci-0000_00_1f.3.analog-stereo#headphones".into(),
+                Assignment {
+                    label: "Kulaklık".into(),
+                    profile: "B".into(),
+                    unsaved: Some(preset()),
+                },
+            )]),
         };
-        store.set_state(state.clone()).unwrap();
-        assert_eq!(Store::open(dir.path().into()).unwrap().state(), &state);
+        store.write_state(&state).unwrap();
+        assert_eq!(Store::open(dir.path().into()).unwrap().1, state);
     }
 
     #[test]
     fn profiles_can_be_saved_listed_loaded_and_deleted() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().into()).unwrap();
-        store.save_profile("Kulaklık v1.2", &preset()).unwrap();
-        store.save_profile("blessing", &preset()).unwrap();
+        let (store, _) = Store::open(dir.path().into()).unwrap();
+        store
+            .save_profile("Kulaklık v1.2", &preset(), false)
+            .unwrap();
+        store.save_profile("blessing", &preset(), false).unwrap();
         assert_eq!(store.profiles().unwrap(), ["blessing", "Kulaklık v1.2"]);
         assert_eq!(store.load_profile("Kulaklık v1.2").unwrap(), preset());
+
+        // Neither saving nor renaming may overwrite another profile by accident.
+        for result in [
+            store.save_profile("blessing", &Preset::default(), false),
+            store.rename_profile("Kulaklık v1.2", "blessing"),
+        ] {
+            assert!(matches!(result, Err(StoreError::NameTaken(_))));
+        }
+        assert_eq!(store.load_profile("blessing").unwrap(), preset());
+        store
+            .save_profile("blessing", &Preset::default(), true)
+            .unwrap();
+        assert_eq!(store.load_profile("blessing").unwrap(), Preset::default());
+        store.rename_profile("Kulaklık v1.2", "Kulaklık").unwrap();
+        assert_eq!(store.profiles().unwrap(), ["blessing", "Kulaklık"]);
+        assert!(matches!(
+            store.rename_profile("gone", "x"),
+            Err(StoreError::NotFound(_))
+        ));
+
         store.delete_profile("blessing").unwrap();
         assert!(matches!(
             store.load_profile("blessing"),
@@ -207,7 +289,7 @@ mod tests {
     #[test]
     fn names_cannot_escape_the_profile_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().into()).unwrap();
+        let (store, _) = Store::open(dir.path().into()).unwrap();
         for name in [
             "",
             "../state",
@@ -219,7 +301,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    store.save_profile(name, &preset()),
+                    store.save_profile(name, &preset(), true),
                     Err(StoreError::InvalidName(_))
                 ),
                 "{name:?}"
@@ -230,11 +312,11 @@ mod tests {
     #[test]
     fn invalid_filters_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path().into()).unwrap();
+        let (store, _) = Store::open(dir.path().into()).unwrap();
         let mut bad = preset();
         bad.filters[0].q = 0.0;
         assert!(matches!(
-            store.save_profile("bad", &bad),
+            store.save_profile("bad", &bad, true),
             Err(StoreError::InvalidPreset)
         ));
     }
@@ -243,8 +325,8 @@ mod tests {
     fn a_damaged_state_file_is_set_aside() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("state.toml"), "enabled = maybe").unwrap();
-        let store = Store::open(dir.path().into()).unwrap();
-        assert_eq!(store.state(), &DspState::default());
+        let (_, state) = Store::open(dir.path().into()).unwrap();
+        assert_eq!(state, Persistent::default());
         assert!(dir.path().join("state.toml.bad").exists());
     }
 }

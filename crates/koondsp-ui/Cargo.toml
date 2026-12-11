@@ -65,6 +65,9 @@ fontconfig = "*"
 glibc = ">= 2.39"
 hicolor-icon-theme = "*"
 libgcc = "*"
+pipewire-libs = "*"
+# Older versions cannot route the sound through a filter.
+wireplumber = ">= 0.5"
 # Loaded at runtime:
 libglvnd-egl = "*"
 libwayland-client = "*"

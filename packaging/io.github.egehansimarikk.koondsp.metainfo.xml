@@ -11,16 +11,16 @@
     <name>The Kōon DSP contributors</name>
   </developer>
   <description>
-    <p>Kōon DSP designs parametric equalizers for headphones and in-ear monitors. It compares a measured frequency response with a target curve and computes the filters that close the gap.</p>
-    <p xml:lang="tr">Kōon DSP, kulaklıklar için parametrik ekolayzer tasarlar. Ölçülen frekans yanıtını bir hedef eğriyle karşılaştırır ve aradaki farkı kapatan filtreleri hesaplar.</p>
+    <p>Kōon DSP equalizes everything your computer plays. For headphones and in-ear monitors it compares a measured frequency response with a target curve and computes the filters that close the gap.</p>
+    <p xml:lang="tr">Kōon DSP, bilgisayarınızın çaldığı her sese ekolayzer uygular. Kulaklıklar için ölçülen frekans yanıtını bir hedef eğriyle karşılaştırır ve aradaki farkı kapatan filtreleri hesaplar.</p>
     <ul>
       <li>Edit filters directly in the frequency response graph</li>
       <li xml:lang="tr">Filtreleri doğrudan frekans yanıtı grafiğinde düzenleyin</li>
+      <li>Save profiles and have them applied automatically for each output device</li>
+      <li xml:lang="tr">Profiller kaydedin ve her çıkış aygıtı için otomatik olarak uygulatın</li>
       <li>Import and export Equalizer APO presets</li>
       <li xml:lang="tr">Equalizer APO ayarlarını içe ve dışa aktarın</li>
     </ul>
-    <p>This early version does not process system audio yet.</p>
-    <p xml:lang="tr">Bu erken sürüm henüz sistem sesini işlemez.</p>
   </description>
   <launchable type="desktop-id">io.github.egehansimarikk.koondsp.desktop</launchable>
   <url type="homepage">https://github.com/egehansimarikk/koondsp</url>

@@ -4,7 +4,9 @@
 //! Nothing in this crate performs I/O. Everything is computed in `f64`.
 
 pub mod biquad;
+pub mod engine;
 pub mod eqapo;
+pub mod limiter;
 pub mod preset;
 pub mod response;
 

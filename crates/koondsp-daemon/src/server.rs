@@ -9,14 +9,14 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 
-use koondsp_ipc::{AudioStatus, Request, Response, read_message, write_message};
+use koondsp_ipc::{ErrorKind, Response, read_message, write_message};
 
-use crate::store::{Store, StoreError};
+use crate::{lock, session::Session, store::StoreError};
 
 /// Binds the socket, replacing one left behind by a daemon that is no longer running.
 pub fn bind(path: &Path) -> io::Result<UnixListener> {
@@ -42,14 +42,13 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
 }
 
 /// Accepts clients until the process ends.
-pub fn serve(listener: &UnixListener, store: Store) {
-    let store = Arc::new(Mutex::new(store));
+pub fn serve(listener: &UnixListener, session: &Arc<Mutex<Session>>) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let store = Arc::clone(&store);
+                let session = Arc::clone(session);
                 thread::spawn(move || {
-                    if let Err(e) = handle_client(stream, &store) {
+                    if let Err(e) = handle_client(stream, &session) {
                         eprintln!("koondsp-daemon: client error: {e}");
                     }
                 });
@@ -63,109 +62,92 @@ pub fn serve(listener: &UnixListener, store: Store) {
     }
 }
 
-fn handle_client(stream: UnixStream, store: &Mutex<Store>) -> io::Result<()> {
+fn handle_client(stream: UnixStream, session: &Mutex<Session>) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     loop {
         match read_message(&mut reader) {
             Ok(Some(request)) => {
-                // Every store operation leaves valid data behind, even if a thread panicked.
-                let mut store = store.lock().unwrap_or_else(PoisonError::into_inner);
-                let response = respond(request, &mut store).unwrap_or_else(|e| Response::Error {
-                    message: e.to_string(),
-                });
-                drop(store);
+                let response = lock(session)
+                    .respond(request)
+                    .unwrap_or_else(|e| error_response(&e));
                 write_message(&mut writer, &response)?;
             }
             Ok(None) => return Ok(()),
             Err(e) => {
-                let message = e.to_string();
+                let response = Response::Error {
+                    kind: ErrorKind::Other,
+                    message: e.to_string(),
+                };
                 // Best effort: the client may already be gone.
-                let _ = write_message(&mut writer, &Response::Error { message });
+                let _ = write_message(&mut writer, &response);
                 return Err(e);
             }
         }
     }
 }
 
-fn respond(request: Request, store: &mut Store) -> Result<Response, StoreError> {
-    Ok(match request {
-        Request::Status => Response::Status {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            audio: AudioStatus::Unavailable,
+fn error_response(error: &StoreError) -> Response {
+    Response::Error {
+        kind: match error {
+            StoreError::InvalidName(_) => ErrorKind::InvalidName,
+            StoreError::NameTaken(_) => ErrorKind::NameTaken,
+            StoreError::NotFound(_) => ErrorKind::NotFound,
+            _ => ErrorKind::Other,
         },
-        Request::GetState => Response::State {
-            state: store.state().clone(),
-        },
-        Request::SetState { state } => {
-            store.set_state(state)?;
-            Response::Done
-        }
-        Request::ListProfiles => Response::Profiles {
-            names: store.profiles()?,
-        },
-        Request::LoadProfile { name } => Response::Profile {
-            preset: store.load_profile(&name)?,
-        },
-        Request::SaveProfile { name, preset } => {
-            store.save_profile(&name, &preset)?;
-            Response::Done
-        }
-        Request::DeleteProfile { name } => {
-            store.delete_profile(&name)?;
-            Response::Done
-        }
-    })
+        message: error.to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Store;
     use koondsp_core::Preset;
-    use koondsp_ipc::{Client, DspState};
+    use koondsp_ipc::{Client, Request};
 
     #[test]
     fn clients_can_talk_to_the_server() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("run/daemon.sock");
-        let store = Store::open(dir.path().join("config")).unwrap();
+        let (store, persistent) = Store::open(dir.path().join("config")).unwrap();
+        let session = Arc::new(Mutex::new(Session::new(store, persistent)));
         let listener = bind(&socket).unwrap();
         assert!(bind(&socket).is_err(), "second instance must be refused");
-        thread::spawn(move || serve(&listener, store));
+        thread::spawn(move || serve(&listener, &session));
 
         let mut a = Client::connect(&socket).unwrap();
         let mut b = Client::connect(&socket).unwrap();
-        assert!(matches!(
-            a.request(&Request::Status).unwrap(),
-            Response::Status {
-                audio: AudioStatus::Unavailable,
-                ..
-            }
-        ));
-        let state = DspState {
-            enabled: false,
-            preset: Preset {
-                preamp_db: -2.0,
-                filters: vec![],
-            },
+        let preset = Preset {
+            preamp_db: -2.0,
+            filters: vec![],
         };
-        a.request(&Request::SetState {
-            state: state.clone(),
-        })
-        .unwrap();
+        let set = Request::SetPreset {
+            preset: preset.clone(),
+        };
+        let Response::State { state } = a.request(&set).unwrap() else {
+            panic!("no state");
+        };
+        assert_eq!(state.preset, preset);
         assert_eq!(
             b.request(&Request::GetState).unwrap(),
             Response::State { state }
         );
         // An error response must leave the connection usable.
-        let missing = Request::LoadProfile {
+        let missing = Request::SelectProfile {
             name: "missing".into(),
         };
-        assert!(b.request(&missing).is_err());
-        assert_eq!(
-            b.request(&Request::ListProfiles).unwrap(),
-            Response::Profiles { names: vec![] }
-        );
+        assert!(matches!(
+            b.request(&missing).unwrap(),
+            Response::Error {
+                kind: ErrorKind::NotFound,
+                ..
+            }
+        ));
+        assert!(matches!(
+            b.request(&Request::Poll).unwrap(),
+            Response::Live { .. }
+        ));
     }
 
     #[test]
