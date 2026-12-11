@@ -1,0 +1,73 @@
+[package]
+name = "koondsp-ui"
+description = "Desktop interface of Kōon DSP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+# Renders pages to PNG without a display, for screenshots and visual checks.
+snapshot = ["dep:png", "slint/mcp", "slint/software-renderer-path", "slint/software-renderer-systemfonts"]
+# Uses Skia instead of FemtoVG. Downloads or builds Skia.
+skia = ["slint/renderer-skia"]
+
+[dependencies]
+async-channel = "2"
+blocking = "1"
+koondsp-autoeq.workspace = true
+koondsp-core.workspace = true
+koondsp-ipc.workspace = true
+material-colors = "0.5"
+png = { version = "0.18", optional = true }
+rfd = "0.18"
+serde.workspace = true
+slint = "1.19"
+toml.workspace = true
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+i-slint-backend-testing = "1.19"
+pollster = "0.4"
+tempfile = "3"
+
+[lints]
+workspace = true
+
+# One package for the whole application. Paths under target/release are resolved by
+# cargo-generate-rpm, all others are relative to this directory.
+[package.metadata.generate-rpm]
+name = "koondsp"
+summary = "Parametric equalizer with automatic headphone correction"
+license = "GPL-3.0-or-later"
+# Detection on a Debian-based build host yields library names that do not exist on Fedora.
+auto-req = "no"
+assets = [
+    { source = "target/release/koondsp-daemon", dest = "/usr/bin/koondsp-daemon", mode = "755" },
+    { source = "target/release/koondsp-ui", dest = "/usr/bin/koondsp-ui", mode = "755" },
+    { source = "../../packaging/koondsp-daemon.service", dest = "/usr/lib/systemd/user/koondsp-daemon.service", mode = "644" },
+    { source = "../../packaging/io.github.egehansimarikk.koondsp.desktop", dest = "/usr/share/applications/io.github.egehansimarikk.koondsp.desktop", mode = "644" },
+    { source = "../../packaging/io.github.egehansimarikk.koondsp.metainfo.xml", dest = "/usr/share/metainfo/io.github.egehansimarikk.koondsp.metainfo.xml", mode = "644" },
+    { source = "../../assets/icons/io.github.egehansimarikk.koondsp.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.egehansimarikk.koondsp.svg", mode = "644" },
+    { source = "../../assets/icons/64x64/io.github.egehansimarikk.koondsp.png", dest = "/usr/share/icons/hicolor/64x64/apps/io.github.egehansimarikk.koondsp.png", mode = "644" },
+    { source = "../../assets/icons/128x128/io.github.egehansimarikk.koondsp.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.egehansimarikk.koondsp.png", mode = "644" },
+    { source = "../../assets/icons/256x256/io.github.egehansimarikk.koondsp.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.egehansimarikk.koondsp.png", mode = "644" },
+    { source = "../../assets/icons/512x512/io.github.egehansimarikk.koondsp.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.egehansimarikk.koondsp.png", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/koondsp/LICENSE", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+fontconfig = "*"
+glibc = ">= 2.39"
+hicolor-icon-theme = "*"
+libgcc = "*"
+# Loaded at runtime:
+libglvnd-egl = "*"
+libwayland-client = "*"
+libwayland-egl = "*"
+libxkbcommon = "*"
+xdg-desktop-portal = "*"

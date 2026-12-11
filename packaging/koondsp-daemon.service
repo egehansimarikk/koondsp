@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Kōon DSP background service
+Documentation=https://github.com/egehansimarikk/koondsp
+
+[Service]
+ExecStart=/usr/bin/koondsp-daemon
+Restart=on-failure
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

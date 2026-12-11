@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.egehansimarikk.koondsp</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Kōon DSP</name>
+  <summary>Parametric equalizer with automatic headphone correction</summary>
+  <summary xml:lang="tr">Otomatik kulaklık düzeltmeli parametrik ekolayzer</summary>
+  <developer id="io.github.egehansimarikk">
+    <name>The Kōon DSP contributors</name>
+  </developer>
+  <description>
+    <p>Kōon DSP designs parametric equalizers for headphones and in-ear monitors. It compares a measured frequency response with a target curve and computes the filters that close the gap.</p>
+    <p xml:lang="tr">Kōon DSP, kulaklıklar için parametrik ekolayzer tasarlar. Ölçülen frekans yanıtını bir hedef eğriyle karşılaştırır ve aradaki farkı kapatan filtreleri hesaplar.</p>
+    <ul>
+      <li>Edit filters directly in the frequency response graph</li>
+      <li xml:lang="tr">Filtreleri doğrudan frekans yanıtı grafiğinde düzenleyin</li>
+      <li>Import and export Equalizer APO presets</li>
+      <li xml:lang="tr">Equalizer APO ayarlarını içe ve dışa aktarın</li>
+    </ul>
+    <p>This early version does not process system audio yet.</p>
+    <p xml:lang="tr">Bu erken sürüm henüz sistem sesini işlemez.</p>
+  </description>
+  <launchable type="desktop-id">io.github.egehansimarikk.koondsp.desktop</launchable>
+  <url type="homepage">https://github.com/egehansimarikk/koondsp</url>
+  <url type="bugtracker">https://github.com/egehansimarikk/koondsp/issues</url>
+  <provides>
+    <binary>koondsp-ui</binary>
+    <binary>koondsp-daemon</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">1020</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-11" type="development"/>
+  </releases>
+</component>

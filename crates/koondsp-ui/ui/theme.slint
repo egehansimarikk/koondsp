@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Material 3 color roles. The values are generated in src/theme.rs and replaced at runtime.
+export struct Scheme {
+    primary: color,
+    on-primary: color,
+    primary-container: color,
+    on-primary-container: color,
+    secondary-container: color,
+    on-secondary-container: color,
+    surface: color,
+    surface-container-lowest: color,
+    surface-container-low: color,
+    surface-container: color,
+    surface-container-high: color,
+    surface-container-highest: color,
+    on-surface: color,
+    on-surface-variant: color,
+    outline: color,
+    outline-variant: color,
+    inverse-surface: color,
+    inverse-on-surface: color,
+    error: color,
+}
+
+export global Theme {
+    in property <Scheme> scheme;
+    in property <bool> dark;
+
+    // Plot series keep fixed hues in every theme, so that a custom accent can never make two
+    // curves look alike. Checked for color vision deficiency and contrast.
+    out property <color> series-measured: dark ? #a3a3a3 : #6b6b6b;
+    out property <color> series-target: dark ? #e76624 : #f47230;
+    out property <color> series-predicted: dark ? #338ced : #257de0;
+    out property <color> series-eq: dark ? #00a888 : #00b894;
+
+    out property <duration> motion: 180ms;
+    out property <length> headline: 24px;
+    out property <length> title: 16px;
+    out property <length> body: 14px;
+    out property <length> label: 12px;
+}

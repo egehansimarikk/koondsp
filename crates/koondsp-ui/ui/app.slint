@@ -1,0 +1,646 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Theme, Scheme } from "theme.slint";
+import { Backend, Band, Tick, Readout, Notice } from "backend.slint";
+import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, NavItem, Segmented, SliderRow, Switch } from "widgets.slint";
+import { ResponsePlot } from "plot.slint";
+
+export { Theme, Scheme, Backend, Band, Tick, Readout, Notice }
+
+component EqualizerPanel inherits HorizontalLayout {
+    spacing: 16px;
+
+    Card {
+        horizontal-stretch: 3;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                Label {
+                    text: Backend.selected >= 0
+                        ? @tr("Band {} of {}", Backend.selected + 1, Backend.bands.length)
+                        : @tr("No band selected");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                }
+                if Backend.selected >= 0: VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        label: @tr("Band enabled");
+                        checked: Backend.current.enabled;
+                        toggled(on) => { Backend.set-band-enabled(on); }
+                    }
+                }
+                if Backend.selected >= 0: IconButton {
+                    icon: @image-url("icons/delete.svg");
+                    label: @tr("Remove band");
+                    clicked => { Backend.remove-band(); }
+                }
+                Button {
+                    text: @tr("Add band");
+                    icon: @image-url("icons/add.svg");
+                    clicked => { Backend.add-band(); }
+                }
+            }
+            if Backend.selected < 0: Label {
+                text: @tr("Select a numbered point in the graph, or add a band.");
+                color: Theme.scheme.on-surface-variant;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+            }
+            if Backend.selected >= 0: VerticalLayout {
+                spacing: 6px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Label {
+                        width: 92px;
+                        text: @tr("Type");
+                        color: Theme.scheme.on-surface-variant;
+                    }
+                    Dropdown {
+                        label: @tr("Filter type");
+                        options: [
+                            @tr("Peaking"),
+                            @tr("Low shelf"),
+                            @tr("High shelf"),
+                            @tr("Low pass"),
+                            @tr("High pass"),
+                            @tr("Band pass"),
+                            @tr("Notch"),
+                        ];
+                        current: Backend.current.kind;
+                        selected(i) => { Backend.set-band-kind(i); }
+                    }
+                }
+                SliderRow {
+                    label: @tr("Frequency");
+                    unit: "Hz";
+                    value: Backend.current.freq;
+                    minimum: 20;
+                    maximum: 20000;
+                    step: 1;
+                    decimals: 0;
+                    logarithmic: true;
+                    edited(v) => { Backend.set-band-freq(v); }
+                }
+                SliderRow {
+                    label: @tr("Gain");
+                    unit: "dB";
+                    value: Backend.current.gain;
+                    minimum: -24;
+                    maximum: 24;
+                    enabled: Backend.current.uses-gain;
+                    edited(v) => { Backend.set-band-gain(v); }
+                }
+                SliderRow {
+                    label: "Q";
+                    value: Backend.current.q;
+                    minimum: 0.1;
+                    maximum: 20;
+                    step: 0.01;
+                    decimals: 2;
+                    logarithmic: true;
+                    edited(v) => { Backend.set-band-q(v); }
+                }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 2;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                height: 40px;
+                Label {
+                    text: @tr("Preamp");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                }
+                Label { text: @tr("Automatic"); color: Theme.scheme.on-surface-variant; }
+                Rectangle { width: 12px; }
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        label: @tr("Automatic preamp");
+                        checked: Backend.auto-preamp;
+                        toggled(on) => { Backend.set-auto-preamp(on); }
+                    }
+                }
+            }
+            SliderRow {
+                label: @tr("Gain");
+                label-width: 56px;
+                unit: "dB";
+                value: Backend.preamp;
+                minimum: -30;
+                maximum: 12;
+                decimals: 2;
+                enabled: !Backend.auto-preamp;
+                edited(v) => { Backend.set-preamp(v); }
+            }
+            Label {
+                text: Backend.auto-preamp
+                    ? @tr("Lowers the level just enough that boosts cannot clip.")
+                    : @tr("Boosts above 0 dB in total may clip.");
+                color: Theme.scheme.on-surface-variant;
+                font-size: Theme.label;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: @tr("Import…");
+                    icon: @image-url("icons/import.svg");
+                    horizontal-stretch: 1;
+                    clicked => { Backend.import-preset(); }
+                }
+                Button {
+                    text: @tr("Export…");
+                    icon: @image-url("icons/export.svg");
+                    horizontal-stretch: 1;
+                    clicked => { Backend.export-preset(); }
+                }
+            }
+            Button {
+                text: @tr("Reset to flat");
+                icon: @image-url("icons/reset.svg");
+                style: ButtonStyle.text;
+                clicked => { Backend.reset-bands(); }
+            }
+        }
+    }
+}
+
+component AutoEqPanel inherits HorizontalLayout {
+    spacing: 16px;
+
+    Card {
+        horizontal-stretch: 2;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            alignment: start;
+            Label { text: @tr("Curves"); font-size: Theme.title; font-weight: 600; }
+            Label {
+                text: !Backend.has-measurement ? @tr("No measurement loaded")
+                    : Backend.measurement-name == "" ? @tr("Demo headphone (synthetic)")
+                    : Backend.measurement-name;
+                color: Theme.scheme.on-surface-variant;
+                font-size: 13px;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: @tr("Load measurement…");
+                    icon: @image-url("icons/import.svg");
+                    style: Backend.has-measurement ? ButtonStyle.tonal : ButtonStyle.filled;
+                    horizontal-stretch: 1;
+                    clicked => { Backend.load-measurement(); }
+                }
+                Button {
+                    text: @tr("Demo");
+                    style: ButtonStyle.text;
+                    clicked => { Backend.load-demo(); }
+                }
+            }
+            Label { text: @tr("Target"); color: Theme.scheme.on-surface-variant; font-size: 13px; }
+            HorizontalLayout {
+                spacing: 8px;
+                Dropdown {
+                    label: @tr("Target curve");
+                    horizontal-stretch: 1;
+                    options: Backend.target-names;
+                    current: Backend.target-index;
+                    selected(i) => { Backend.set-target(i); }
+                }
+                IconButton {
+                    icon: @image-url("icons/import.svg");
+                    label: @tr("Load target curve…");
+                    clicked => { Backend.load-target(); }
+                }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 3;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 4px;
+            alignment: start;
+            SliderRow {
+                label: @tr("Filters");
+                label-width: 110px;
+                value: Backend.band-count;
+                minimum: 5;
+                maximum: 12;
+                step: 1;
+                decimals: 0;
+                edited(v) => { Backend.set-band-count(v); }
+            }
+            SliderRow {
+                label: @tr("Maximum boost");
+                label-width: 110px;
+                unit: "dB";
+                value: Backend.max-gain;
+                minimum: 0;
+                maximum: 12;
+                step: 0.5;
+                edited(v) => { Backend.set-max-gain(v); }
+            }
+            SliderRow {
+                label: @tr("Lowest Q");
+                label-width: 110px;
+                value: Backend.min-q;
+                minimum: 0.3;
+                maximum: 10;
+                step: 0.1;
+                logarithmic: true;
+                edited(v) => { Backend.set-min-q(v); }
+            }
+            SliderRow {
+                label: @tr("Highest Q");
+                label-width: 110px;
+                value: Backend.max-q;
+                minimum: 0.3;
+                maximum: 10;
+                step: 0.1;
+                logarithmic: true;
+                edited(v) => { Backend.set-max-q(v); }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 2;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: @tr("Align at"); color: Theme.scheme.on-surface-variant; horizontal-stretch: 1; }
+                Segmented {
+                    label: @tr("Align at");
+                    options: ["1 kHz", "100–1000 Hz"];
+                    current: Backend.alignment;
+                    selected(i) => { Backend.set-alignment(i); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: @tr("Smoothing"); color: Theme.scheme.on-surface-variant; horizontal-stretch: 1; }
+                Segmented {
+                    label: @tr("Smoothing");
+                    options: [@tr("Off"), "1/12", "1/6", "1/3"];
+                    current: Backend.smoothing;
+                    selected(i) => { Backend.set-smoothing(i); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label {
+                    text: @tr("Fade out above 10 kHz");
+                    color: Theme.scheme.on-surface-variant;
+                    horizontal-stretch: 1;
+                }
+                Switch {
+                    label: @tr("Fade out above 10 kHz");
+                    checked: Backend.treble-damping;
+                    toggled(on) => { Backend.set-treble-damping(on); }
+                }
+            }
+            Button {
+                text: Backend.solving ? @tr("Calculating…") : @tr("Generate equalizer");
+                icon: @image-url("icons/autoeq.svg");
+                style: ButtonStyle.filled;
+                enabled: Backend.has-measurement && !Backend.solving;
+                clicked => { Backend.generate(); }
+            }
+            Label {
+                horizontal-alignment: center;
+                text: Backend.has-measurement
+                    ? @tr("Deviation from target: {} → {} dB", Backend.deviation-before.to-fixed(1), Backend.deviation-after.to-fixed(1))
+                    : @tr("Load a measurement to begin.");
+                color: Theme.scheme.on-surface-variant;
+                font-size: Theme.label;
+            }
+        }
+    }
+}
+
+component ThemeTile inherits Rectangle {
+    in property <string> text;
+    in property <color> base;
+    in property <color> accent;
+    in property <bool> active;
+    callback clicked;
+
+    height: 92px;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    border-radius: 16px;
+    border-width: root.active ? 3px : 1px;
+    border-color: root.active || focus.has-focus ? Theme.scheme.primary : Theme.scheme.outline-variant;
+    background: touch.has-hover ? Theme.scheme.surface-container-highest : Theme.scheme.surface-container-high;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Rectangle {
+            height: 34px;
+            border-radius: 10px;
+            background: root.base;
+            border-width: 1px;
+            border-color: Theme.scheme.outline-variant;
+            Rectangle { x: 10px; width: 40%; height: 10px; border-radius: 5px; background: root.accent; }
+        }
+        Label { text: root.text; font-size: 13px; horizontal-alignment: center; }
+    }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
+component SettingsPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        spacing: 16px;
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                Label { text: @tr("Theme"); font-size: Theme.title; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    for tile[i] in [
+                        { name: "Material You Dark", base: #141218, accent: #d0bcff },
+                        { name: "Material You Light", base: #fef7ff, accent: #6750a4 },
+                        { name: "Kōon Midnight", base: #0b0e24, accent: #a9b1ff },
+                        { name: "AMOLED Pure Black", base: #000000, accent: #d0bcff },
+                        { name: "Studio Amber", base: #18130b, accent: #ffba3d },
+                    ]: ThemeTile {
+                        text: tile.name;
+                        base: tile.base;
+                        accent: tile.accent;
+                        active: i == Backend.theme-index;
+                        clicked => { Backend.set-theme(i); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 40px;
+                    Label { text: @tr("Accent color"); color: Theme.scheme.on-surface-variant; }
+                    Rectangle { width: 6px; }
+                    Chip {
+                        y: 4px;
+                        text: @tr("From theme");
+                        selected: Backend.accent == "";
+                        clicked => { Backend.set-accent(""); }
+                    }
+                    for swatch in Backend.accent-presets: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: swatch;
+                            border-width: swatch-touch.has-hover ? 3px : 1px;
+                            border-color: Theme.scheme.outline;
+                            accessible-role: button;
+                            accessible-label: @tr("Accent color");
+                            accessible-action-default => { Backend.set-accent-color(swatch); }
+                            swatch-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Backend.set-accent-color(swatch); }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 110px;
+                            height: 36px;
+                            border-radius: 8px;
+                            border-width: hex.has-focus ? 2px : 1px;
+                            border-color: hex.has-focus ? Theme.scheme.primary : Theme.scheme.outline-variant;
+                            if hex.text == "" && !hex.has-focus: Label {
+                                x: 10px;
+                                text: "#RRGGBB";
+                                color: Theme.scheme.outline;
+                            }
+                            hex := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: parent.height;
+                                text: Backend.accent;
+                                color: Theme.scheme.on-surface;
+                                font-size: Theme.body;
+                                single-line: true;
+                                vertical-alignment: center;
+                                accessible-role: text-input;
+                                accessible-label: @tr("Accent color");
+                                accepted => { Backend.set-accent(self.text); }
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+        Card {
+            HorizontalLayout {
+                padding: 20px;
+                Label { text: @tr("Language"); font-size: Theme.title; font-weight: 600; horizontal-stretch: 1; }
+                Segmented {
+                    label: @tr("Language");
+                    options: ["English", "Türkçe"];
+                    current: Backend.language-index;
+                    selected(i) => { Backend.set-language(i); }
+                }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 6px;
+                Label { text: @tr("Background service"); font-size: Theme.title; font-weight: 600; }
+                Label {
+                    text: !Backend.daemon-connected ? @tr("Not running. Changes are not saved.")
+                        : Backend.daemon-has-audio ? @tr("Running, version {}.", Backend.daemon-version)
+                        : @tr("Running, version {}. Settings are saved, but this version does not process audio yet.", Backend.daemon-version);
+                    color: Theme.scheme.on-surface-variant;
+                    wrap: word-wrap;
+                    overflow: clip;
+                }
+            }
+        }
+        Label {
+            text: @tr("Kōon DSP {} · free software under GPL-3.0-or-later", Backend.version);
+            color: Theme.scheme.on-surface-variant;
+            font-size: Theme.label;
+        }
+    }
+}
+
+component Snackbar inherits Rectangle {
+    property <string> message:
+        Backend.notice == Notice.imported ? @tr("Imported {}", Backend.notice-detail)
+        : Backend.notice == Notice.imported-partially ? @tr("Imported {}. {n} line was skipped." | "Imported {}. {n} lines were skipped." % Backend.notice-count, Backend.notice-detail)
+        : Backend.notice == Notice.exported ? @tr("Saved {}", Backend.notice-detail)
+        : Backend.notice == Notice.no-filters-found ? @tr("{} contains no equalizer settings", Backend.notice-detail)
+        : Backend.notice == Notice.invalid-curve ? @tr("{} is not a usable frequency response", Backend.notice-detail)
+        : Backend.notice == Notice.cannot-read ? @tr("Cannot read {}", Backend.notice-detail)
+        : Backend.notice == Notice.cannot-write ? @tr("Cannot save {}", Backend.notice-detail)
+        : Backend.notice == Notice.band-limit ? @tr("No more than {} bands are possible", Backend.notice-count)
+        : "";
+
+    in property <length> available-width;
+    visible: Backend.notice != Notice.none;
+    width: min(root.available-width, content.preferred-width);
+    height: 48px;
+    border-radius: 12px;
+    background: Theme.scheme.inverse-surface;
+    accessible-role: text;
+    accessible-label: root.message;
+    Timer {
+        interval: 6s;
+        running: root.visible;
+        triggered => { Backend.notice = Notice.none; }
+    }
+    content := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 4px;
+        spacing: 12px;
+        Label { text: root.message; color: Theme.scheme.inverse-on-surface; }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("icons/close.svg");
+                label: @tr("Dismiss");
+                ink: Theme.scheme.inverse-on-surface;
+                clicked => { Backend.notice = Notice.none; }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    in-out property <int> page;
+
+    title: "Kōon DSP";
+    icon: @image-url("../../../assets/icons/io.github.egehansimarikk.koondsp.svg");
+    preferred-width: 1180px;
+    preferred-height: 800px;
+    min-width: 1020px;
+    min-height: 640px;
+    background: Theme.scheme.surface;
+
+    property <bool> dark: Theme.dark;
+    function sync-palette() {
+        Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed dark => { self.sync-palette(); }
+    init => { self.sync-palette(); }
+
+    HorizontalLayout {
+        Rectangle {
+            width: 92px;
+            background: Theme.scheme.surface-container-low;
+            animate background { duration: Theme.motion; }
+            VerticalLayout {
+                padding-top: 18px;
+                padding-bottom: 12px;
+                spacing: 10px;
+                alignment: start;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../../../assets/icons/io.github.egehansimarikk.koondsp.svg");
+                        width: 52px;
+                        height: 52px;
+                    }
+                }
+                Rectangle { height: 8px; }
+                NavItem {
+                    text: @tr("Equalizer");
+                    icon: @image-url("icons/equalizer.svg");
+                    active: root.page == 0;
+                    clicked => { root.page = 0; }
+                }
+                NavItem {
+                    text: @tr("AutoEQ");
+                    icon: @image-url("icons/autoeq.svg");
+                    active: root.page == 1;
+                    clicked => { root.page = 1; }
+                }
+                NavItem {
+                    text: @tr("Settings");
+                    icon: @image-url("icons/settings.svg");
+                    active: root.page == 2;
+                    clicked => { root.page = 2; }
+                }
+            }
+        }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 14px;
+                Label {
+                    text: root.page == 0 ? @tr("Equalizer") : root.page == 1 ? @tr("AutoEQ") : @tr("Settings");
+                    font-size: Theme.headline;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                }
+                Label {
+                    visible: !Backend.daemon-has-audio;
+                    text: Backend.daemon-connected ? @tr("Preview: audio is not processed yet") : @tr("Preview: background service not running");
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: 13px;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        label: @tr("Equalizer on");
+                        checked: Backend.dsp-enabled;
+                        toggled(on) => { Backend.set-dsp-enabled(on); }
+                    }
+                }
+            }
+            if root.page != 2: Card {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 14px;
+                    ResponsePlot { }
+                }
+            }
+            if root.page == 0: EqualizerPanel { height: 254px; }
+            if root.page == 1: AutoEqPanel { height: 254px; }
+            if root.page == 2: SettingsPage { vertical-stretch: 1; }
+        }
+    }
+    Snackbar { available-width: root.width - 48px; y: parent.height - self.height - 24px; }
+}

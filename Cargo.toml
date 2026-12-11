@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+authors = ["The Kōon DSP contributors"]
+repository = "https://github.com/egehansimarikk/koondsp"
+
+[workspace.dependencies]
+koondsp-core = { path = "crates/koondsp-core", version = "0.1.0" }
+koondsp-autoeq = { path = "crates/koondsp-autoeq", version = "0.1.0" }
+koondsp-ipc = { path = "crates/koondsp-ipc", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+# The numeric crates are unusably slow without optimisation, including in tests.
+[profile.dev.package.koondsp-core]
+opt-level = 2
+[profile.dev.package.koondsp-autoeq]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

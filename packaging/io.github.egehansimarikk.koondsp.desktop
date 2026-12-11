@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Kōon DSP
+GenericName=Equalizer
+GenericName[tr]=Ekolayzer
+Comment=Parametric equalizer with automatic headphone correction
+Comment[tr]=Otomatik kulaklık düzeltmeli parametrik ekolayzer
+Exec=koondsp-ui
+Icon=io.github.egehansimarikk.koondsp
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=equalizer;EQ;DSP;AutoEQ;headphones;PipeWire;
+Keywords[tr]=ekolayzer;EQ;DSP;AutoEQ;kulaklık;ses;PipeWire;
+StartupNotify=true

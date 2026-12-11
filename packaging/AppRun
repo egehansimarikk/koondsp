@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs the interface together with the daemon. If a daemon is already running, the bundled one
+# exits by itself and the interface uses the existing one.
+here=$(dirname "$(readlink -f "$0")")
+"$here/usr/bin/koondsp-daemon" &
+daemon=$!
+trap 'kill "$daemon" 2>/dev/null' EXIT
+"$here/usr/bin/koondsp-ui" "$@"

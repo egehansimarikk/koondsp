@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Interface between the Slint pages and the controller in src/app.rs.
+
+export struct Band {
+    enabled: bool,
+    // Index into FilterKind::ALL
+    kind: int,
+    uses-gain: bool,
+    freq: float,
+    gain: float,
+    q: float,
+    // Plot geometry
+    curve: string,
+    x: length,
+    y: length,
+}
+
+export struct Tick {
+    position: length,
+    label: string,
+    major: bool,
+}
+
+export struct Readout {
+    freq: float,
+    measured: float,
+    target: float,
+    predicted: float,
+    eq: float,
+}
+
+export enum Notice {
+    none,
+    imported,
+    imported-partially,
+    exported,
+    no-filters-found,
+    invalid-curve,
+    cannot-read,
+    cannot-write,
+    band-limit,
+}
+
+export global Backend {
+    // Equalizer
+    in property <bool> dsp-enabled: true;
+    in property <[Band]> bands;
+    in property <int> selected: -1;
+    in property <Band> current;
+    in property <float> preamp;
+    in property <bool> auto-preamp: true;
+    callback set-dsp-enabled(enabled: bool);
+    callback select-band(index: int);
+    callback add-band();
+    callback remove-band();
+    callback reset-bands();
+    callback set-band-enabled(enabled: bool);
+    callback set-band-kind(kind: int);
+    callback set-band-freq(freq: float);
+    callback set-band-gain(gain: float);
+    callback set-band-q(q: float);
+    callback set-preamp(gain: float);
+    callback set-auto-preamp(enabled: bool);
+    callback import-preset();
+    callback export-preset();
+
+    // Plot
+    in property <[Tick]> x-ticks;
+    in property <[Tick]> y-ticks;
+    in property <string> measured-curve;
+    in property <string> target-curve;
+    in property <string> predicted-curve;
+    in property <string> eq-curve;
+    in property <string> eq-area;
+    in property <Readout> readout;
+    callback plot-resized(width: length, height: length);
+    callback plot-pressed(x: length, y: length);
+    callback plot-dragged(x: length, y: length);
+    callback plot-released();
+    callback plot-scrolled(amount: length);
+    callback plot-hovered(x: length);
+
+    // AutoEQ
+    in property <string> measurement-name;
+    in property <bool> has-measurement;
+    in property <[string]> target-names;
+    in property <int> target-index;
+    in property <int> band-count: 10;
+    in property <float> max-gain: 6;
+    in property <float> min-q: 0.5;
+    in property <float> max-q: 10;
+    in property <int> alignment;
+    in property <int> smoothing: 1;
+    in property <bool> treble-damping: true;
+    in property <bool> solving;
+    in property <float> deviation-before;
+    in property <float> deviation-after;
+    callback load-measurement();
+    callback load-demo();
+    callback load-target();
+    callback set-target(index: int);
+    callback set-band-count(count: int);
+    callback set-max-gain(gain: float);
+    callback set-min-q(q: float);
+    callback set-max-q(q: float);
+    callback set-alignment(index: int);
+    callback set-smoothing(index: int);
+    callback set-treble-damping(enabled: bool);
+    callback generate();
+
+    // Settings
+    in property <int> theme-index;
+    in property <string> accent;
+    in property <[color]> accent-presets;
+    in property <int> language-index;
+    in property <bool> daemon-connected;
+    in property <bool> daemon-has-audio;
+    in property <string> daemon-version;
+    in property <string> version;
+    callback set-theme(index: int);
+    // An empty string returns to the theme's own accent.
+    callback set-accent(hex: string);
+    callback set-accent-color(color: color);
+    callback set-language(index: int);
+
+    // Snackbar
+    in-out property <Notice> notice: Notice.none;
+    in property <string> notice-detail;
+    in property <int> notice-count;
+}

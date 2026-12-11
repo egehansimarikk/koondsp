@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Turkish translation of Kōon DSP.
+msgid ""
+msgstr ""
+"Project-Id-Version: koondsp-ui\n"
+"Language: tr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Measured"
+msgstr "Ölçüm"
+
+msgid "Target"
+msgstr "Hedef"
+
+msgid "Predicted"
+msgstr "Tahmin"
+
+msgid "Equalizer"
+msgstr "Ekolayzer"
+
+msgid "Single filters"
+msgstr "Tek tek filtreler"
+
+msgid "{} dB"
+msgstr "{} dB"
+
+msgid "{} kHz"
+msgstr "{} kHz"
+
+msgid "{} Hz"
+msgstr "{} Hz"
+
+msgid "Band {} of {}"
+msgstr "Bant {} / {}"
+
+msgid "No band selected"
+msgstr "Bant seçilmedi"
+
+msgid "Band enabled"
+msgstr "Bant etkin"
+
+msgid "Remove band"
+msgstr "Bandı kaldır"
+
+msgid "Add band"
+msgstr "Bant ekle"
+
+msgid "Select a numbered point in the graph, or add a band."
+msgstr "Grafikte numaralı bir nokta seçin veya bant ekleyin."
+
+msgid "Type"
+msgstr "Tür"
+
+msgid "Filter type"
+msgstr "Filtre türü"
+
+msgid "Peaking"
+msgstr "Tepe"
+
+msgid "Low shelf"
+msgstr "Alçak raf"
+
+msgid "High shelf"
+msgstr "Yüksek raf"
+
+msgid "Low pass"
+msgstr "Alçak geçiren"
+
+msgid "High pass"
+msgstr "Yüksek geçiren"
+
+msgid "Band pass"
+msgstr "Bant geçiren"
+
+msgid "Notch"
+msgstr "Çentik"
+
+msgid "Frequency"
+msgstr "Frekans"
+
+msgid "Gain"
+msgstr "Kazanç"
+
+msgid "Preamp"
+msgstr "Ön kazanç"
+
+msgid "Automatic"
+msgstr "Otomatik"
+
+msgid "Automatic preamp"
+msgstr "Otomatik ön kazanç"
+
+msgid "Lowers the level just enough that boosts cannot clip."
+msgstr "Yükseltmelerin kırpılmaya yol açmaması için seviyeyi tam gerektiği kadar düşürür."
+
+msgid "Boosts above 0 dB in total may clip."
+msgstr "Toplamda 0 dB üzerindeki yükseltmeler kırpılabilir."
+
+msgid "Import…"
+msgstr "İçe aktar…"
+
+msgid "Export…"
+msgstr "Dışa aktar…"
+
+msgid "Reset to flat"
+msgstr "Düz hale getir"
+
+msgid "Curves"
+msgstr "Eğriler"
+
+msgid "No measurement loaded"
+msgstr "Ölçüm yüklenmedi"
+
+msgid "Demo headphone (synthetic)"
+msgstr "Örnek kulaklık (yapay)"
+
+msgid "Load measurement…"
+msgstr "Ölçüm yükle…"
+
+msgid "Demo"
+msgstr "Demo"
+
+msgid "Target curve"
+msgstr "Hedef eğri"
+
+msgid "Load target curve…"
+msgstr "Hedef eğri yükle…"
+
+msgid "Filters"
+msgstr "Filtre sayısı"
+
+msgid "Maximum boost"
+msgstr "En fazla artış"
+
+msgid "Lowest Q"
+msgstr "En düşük Q"
+
+msgid "Highest Q"
+msgstr "En yüksek Q"
+
+msgid "Align at"
+msgstr "Hizalama"
+
+msgid "Smoothing"
+msgstr "Yumuşatma"
+
+msgid "Off"
+msgstr "Kapalı"
+
+msgid "Fade out above 10 kHz"
+msgstr "10 kHz üzerinde azalt"
+
+msgid "Calculating…"
+msgstr "Hesaplanıyor…"
+
+msgid "Generate equalizer"
+msgstr "Ekolayzer oluştur"
+
+msgid "Deviation from target: {} → {} dB"
+msgstr "Hedeften sapma: {} → {} dB"
+
+msgid "Load a measurement to begin."
+msgstr "Başlamak için bir ölçüm yükleyin."
+
+msgid "Theme"
+msgstr "Tema"
+
+msgid "Accent color"
+msgstr "Vurgu rengi"
+
+msgid "From theme"
+msgstr "Temadan"
+
+msgid "Language"
+msgstr "Dil"
+
+msgid "Background service"
+msgstr "Arka plan hizmeti"
+
+msgid "Not running. Changes are not saved."
+msgstr "Çalışmıyor. Değişiklikler kaydedilmiyor."
+
+msgid "Running, version {}."
+msgstr "Çalışıyor, sürüm {}."
+
+msgid "Running, version {}. Settings are saved, but this version does not process audio yet."
+msgstr "Çalışıyor, sürüm {}. Ayarlar kaydediliyor ancak bu sürüm henüz ses işlemiyor."
+
+msgid "Kōon DSP {} · free software under GPL-3.0-or-later"
+msgstr "Kōon DSP {} · GPL-3.0-or-later lisanslı özgür yazılım"
+
+msgid "Imported {}"
+msgstr "{} içe aktarıldı"
+
+msgid "Saved {}"
+msgstr "{} kaydedildi"
+
+msgid "{} contains no equalizer settings"
+msgstr "{} ekolayzer ayarı içermiyor"
+
+msgid "{} is not a usable frequency response"
+msgstr "{} kullanılabilir bir frekans yanıtı değil"
+
+msgid "Cannot read {}"
+msgstr "{} okunamıyor"
+
+msgid "Cannot save {}"
+msgstr "{} kaydedilemiyor"
+
+msgid "No more than {} bands are possible"
+msgstr "En fazla {} bant eklenebilir"
+
+msgid "Dismiss"
+msgstr "Kapat"
+
+msgid "AutoEQ"
+msgstr "AutoEQ"
+
+msgid "Settings"
+msgstr "Ayarlar"
+
+msgid "Preview: audio is not processed yet"
+msgstr "Önizleme: ses henüz işlenmiyor"
+
+msgid "Preview: background service not running"
+msgstr "Önizleme: arka plan hizmeti çalışmıyor"
+
+msgid "Equalizer on"
+msgstr "Ekolayzer açık"
+
+msgid "Imported {}. {n} line was skipped."
+msgid_plural "Imported {}. {n} lines were skipped."
+msgstr[0] "{} içe aktarıldı. {n} satır atlandı."
+msgstr[1] "{} içe aktarıldı. {n} satır atlandı."

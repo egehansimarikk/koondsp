@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Kōon DSP</title>
+  <defs>
+    <linearGradient id="plate" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3a35a8"/>
+      <stop offset="0.55" stop-color="#211c63"/>
+      <stop offset="1" stop-color="#0d0c2b"/>
+    </linearGradient>
+    <linearGradient id="curve" x1="80" y1="0" x2="432" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5ce1e6"/>
+      <stop offset="0.5" stop-color="#a9b1ff"/>
+      <stop offset="1" stop-color="#e29bff"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="464" height="464" rx="128" fill="url(#plate)"/>
+  <rect x="26" y="26" width="460" height="460" rx="126" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="4"/>
+  <!-- acoustic waveform -->
+  <g stroke="#8f95ff" stroke-opacity="0.34" stroke-width="13" stroke-linecap="round">
+    <path d="M96.0 213.2V298.8"/>
+    <path d="M122.7 213.7V298.3"/>
+    <path d="M149.3 205.9V306.1"/>
+    <path d="M176.0 160.4V351.6"/>
+    <path d="M202.7 184.6V327.4"/>
+    <path d="M229.3 173.8V338.2"/>
+    <path d="M256.0 104.0V408.0"/>
+    <path d="M282.7 176.2V335.8"/>
+    <path d="M309.3 182.7V329.3"/>
+    <path d="M336.0 160.5V351.5"/>
+    <path d="M362.7 206.7V305.3"/>
+    <path d="M389.3 213.3V298.7"/>
+    <path d="M416.0 213.3V298.7"/>
+  </g>
+  <!-- parametric EQ response with its filter nodes -->
+  <path d="M80 300C116 300 124 184 168 184S218 328 264 328S312 168 356 168S396 256 432 256" fill="none" stroke="url(#curve)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#fff" stroke="#1b1754" stroke-width="10">
+    <circle cx="168" cy="184" r="27"/>
+    <circle cx="264" cy="328" r="27"/>
+    <circle cx="356" cy="168" r="27"/>
+  </g>
+</svg>
