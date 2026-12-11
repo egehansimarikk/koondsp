@@ -147,7 +147,7 @@ impl Filter {
 }
 
 /// Transfer function coefficients normalised so that `a0 == 1`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Coefficients {
     pub b0: f64,
     pub b1: f64,
@@ -184,6 +184,13 @@ impl Coefficients {
     #[must_use]
     pub fn magnitude_db(&self, freq: f64, sample_rate: f64) -> f64 {
         power_to_db(self.power_at_phi(phi(freq, sample_rate)))
+    }
+
+    /// Frequency of a pair of complex poles in Hz, which is where a resonance peaks.
+    #[must_use]
+    pub fn resonance(&self, sample_rate: f64) -> Option<f64> {
+        let cos = -self.a1 / (2.0 * self.a2.max(0.0).sqrt());
+        (cos.abs() < 1.0).then(|| cos.acos() / (2.0 * PI) * sample_rate)
     }
 
     /// Whether both poles lie strictly inside the unit circle.

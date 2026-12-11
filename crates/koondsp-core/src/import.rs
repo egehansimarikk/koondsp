@@ -6,6 +6,8 @@
 //!   is, and accepts the usual names for its fields. That covers objects like AutoEq's own
 //!   (`fc`, `gain`, `q`, `type: "LOW_SHELF"`) and the presets of EasyEffects.
 //! * CSV with a header line that names at least a frequency, a gain and a Q column.
+//! * ViPER-DDC (`.vdc`), see [`ddc`]. Its filters do not become equalizer bands, but part of the
+//!   effects.
 //!
 //! AutoEq also publishes CSV files with frequency responses. They contain no filters, which is
 //! reported as an error of its own.
@@ -14,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     biquad::{BUTTERWORTH_Q, Filter, FilterKind},
+    ddc,
     effects::Effects,
     eqapo::{self, Import, ParseError, Reason, Warning, parse_decimal, take_number},
     preset::Preset,
@@ -55,6 +58,12 @@ pub fn parse(text: &str) -> Result<Import, ParseError> {
     let content = text.trim_start_matches('\u{feff}').trim_start();
     if content.starts_with(['{', '[']) {
         return parse_json(content);
+    }
+    if ddc::is_ddc(content) {
+        let (ddc, warnings) = ddc::parse(content)?;
+        let mut preset = Preset::default();
+        preset.effects.ddc = ddc;
+        return Ok(Import { preset, warnings });
     }
     parse_csv(text).unwrap_or_else(|| eqapo::parse(text))
 }
@@ -397,6 +406,19 @@ mod tests {
              PK\t2310.5\t-3.1\t1.82\t\n\
              HS\t10000\t-2.0\t0.7\t\n",
         );
+    }
+
+    #[test]
+    fn viper_ddc_files_become_an_effect() {
+        let text = "SR_44100:1,0,0,0.5,0\r\nSR_48000:1,0,0,0.25,0,1\r\n";
+        let Import { preset, warnings } = parse(text).unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert!(preset.filters.is_empty() && preset.effects.ddc.enabled);
+        assert_eq!(
+            preset.effects.ddc.sections_48000,
+            [[1.0, 0.0, 0.0, -0.25, 0.0]]
+        );
+        assert_eq!(parse("SR_44100:1,2"), Err(ParseError::NothingFound));
     }
 
     #[test]

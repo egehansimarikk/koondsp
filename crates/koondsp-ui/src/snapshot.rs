@@ -5,8 +5,9 @@
 
 use std::{error::Error, fs::File, path::Path, rc::Rc, time::Duration};
 
-use koondsp_core::{Preset as Sound, factory, graphic::Layout};
-use koondsp_ipc::{AudioStatus, Device, Impulse, Meters, State};
+use koondsp_core::{Preset as Sound, factory, graphic::Layout, reverb};
+use koondsp_ipc::{AudioStatus, Device, Impulse, Meters, Script, State};
+use koondsp_liveprog::{Program, builtin};
 use slint::{
     ComponentHandle, Global, LogicalPosition, Timer,
     platform::{PointerEventButton, WindowEvent},
@@ -21,7 +22,20 @@ use crate::{
     tray::Command,
 };
 
-const PAGES: [&str; 5] = ["equalizer", "graphic", "autoeq", "effects", "settings"];
+const SCRIPT: &str = "builtin/hadamVerb";
+/// Name and index of each page, and whether the parametric one shows AutoEQ.
+const PAGES: [(&str, i32, bool); 10] = [
+    ("overview", 0, false),
+    ("equalizer", 1, false),
+    ("autoeq", 1, true),
+    ("graphic", 2, false),
+    ("bass", 3, false),
+    ("stage", 4, false),
+    ("reverb", 5, false),
+    ("convolver", 6, false),
+    ("liveprog", 7, false),
+    ("settings", 8, false),
+];
 
 pub fn write_all(dir: &Path) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dir)?;
@@ -65,9 +79,11 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
         for (language, code) in ["en", "tr"].iter().enumerate() {
             backend.invoke_set_theme(theme as i32);
             backend.invoke_set_language(language as i32);
-            for (page, page_name) in PAGES.iter().enumerate() {
-                ui.set_page(page as i32);
-                backend.invoke_select_band(if page == 0 { 3 } else { -1 });
+            for (page_name, page, show_autoeq) in PAGES {
+                ui.set_page(page);
+                ui.set_show_autoeq(show_autoeq);
+                let has_selection = page_name == "equalizer";
+                backend.invoke_select_band(if has_selection { 3 } else { -1 });
                 settle().await;
                 save(ui, &dir.join(format!("{page_name}-{name}-{code}.png")))?;
             }
@@ -76,6 +92,7 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
                 (Dialog::Rename, "rename"),
                 (Dialog::Delete, "delete"),
                 (Dialog::DeleteImpulse, "delete-impulse"),
+                (Dialog::DeleteScript, "delete-script"),
             ] {
                 backend.set_dialog(dialog);
                 settle().await;
@@ -90,18 +107,26 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
     ui.window().set_size(slint::LogicalSize::new(1020.0, 684.0));
     backend.invoke_set_theme(0);
     backend.invoke_set_graphic_enabled(true);
-    for (page, name) in PAGES.iter().enumerate() {
-        ui.set_page(page as i32);
+    for (name, page, show_autoeq) in PAGES {
+        ui.set_page(page);
+        ui.set_show_autoeq(show_autoeq);
         settle().await;
         save(ui, &dir.join(format!("{name}-small.png")))?;
     }
+
+    // A script with a mistake.
+    ui.set_page(7);
+    show_broken_script(app);
+    settle().await;
+    save(ui, &dir.join("liveprog-problem.png"))?;
 
     // A factory preset with changes, and the list of all profiles.
     for (language, code) in ["en", "tr"].iter().enumerate() {
         backend.invoke_set_language(language as i32);
         show_factory_preset(app);
-        for (page, name) in PAGES.iter().enumerate().take(2) {
-            ui.set_page(page as i32);
+        for (name, page, show_autoeq) in PAGES.into_iter().take(2) {
+            ui.set_page(page);
+            ui.set_show_autoeq(show_autoeq);
             settle().await;
             save(ui, &dir.join(format!("{name}-factory-{code}.png")))?;
         }
@@ -139,6 +164,18 @@ fn show_factory_preset(app: &App) {
         preset: factory.preset.clone(),
         ..example(app)
     };
+    app.handle_daemon_event(Event::State {
+        state: Box::new(state),
+        handled: 0,
+    });
+}
+
+fn show_broken_script(app: &App) {
+    let mut state = example(app);
+    state.script = Some(Script {
+        metadata: None,
+        error: Program::compile("@sample\nspl0 = fft(0, 1024);").err(),
+    });
     app.handle_daemon_event(Event::State {
         state: Box::new(state),
         handled: 0,
@@ -187,10 +224,17 @@ fn example(app: &App) -> State {
             seconds: 1.84,
             is_shortened: false,
         }),
+        scripts: vec!["gainControl".into(), "swapChannels".into()],
+        script: builtin::find(SCRIPT).map(|script| Script {
+            metadata: Program::compile(script.source)
+                .ok()
+                .map(|program| program.metadata().clone()),
+            error: None,
+        }),
     }
 }
 
-/// Turns effects on, without changing the predicted response on the AutoEQ page.
+/// Turns effects on, without changing the predicted response under AutoEQ.
 fn with_effects(mut sound: Sound) -> Sound {
     let effects = &mut sound.effects;
     effects.graphic.layout = Layout::ThirdOctave;
@@ -203,6 +247,16 @@ fn with_effects(mut sound: Sound) -> Sound {
     effects.convolver.gain_db = -2.0;
     effects.stereo.enabled = true;
     effects.stereo.width = 1.2;
+    effects.reverb = reverb::Settings {
+        enabled: true,
+        ..reverb::Settings::PRESETS[3]
+    };
+    effects.compressor.enabled = true;
+    effects.ddc.name = "DT 770 Pro".into();
+    effects.ddc.sections_48000 = vec![[1.0, 0.0, 0.0, 0.0, 0.0]; 22];
+    effects.liveprog.enabled = true;
+    effects.liveprog.script = Some(SCRIPT.into());
+    effects.liveprog.values = [("mix".to_owned(), 30.0)].into();
     sound
 }
 

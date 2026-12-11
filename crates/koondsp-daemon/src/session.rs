@@ -7,6 +7,7 @@
 //! apart, going back to another device brings back exactly what was set there.
 
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -15,10 +16,13 @@ use std::{
 use koondsp_core::{
     DEFAULT_SAMPLE_RATE, Preset,
     convolver::Kernel,
+    effects::Liveprog,
     engine::{self, Controls, Engine},
     impulse::Impulse,
+    script::Instance,
 };
-use koondsp_ipc::{AudioStatus, Device, Meters, Request, Response, State};
+use koondsp_ipc::{AudioStatus, Device, Meters, Request, Response, ScriptError, State};
+use koondsp_liveprog::{ErrorKind, Program, Values};
 
 use crate::store::{Assignment, Persistent, Store, StoreError, validate};
 
@@ -40,6 +44,78 @@ struct Loaded {
     content: Option<(Impulse, Arc<Kernel>)>,
 }
 
+/// The script of the current preset.
+#[derive(Debug)]
+struct Script {
+    name: String,
+    program: Result<Arc<Program>, ScriptError>,
+    /// What plays, or why nothing does. `None` while the script is off.
+    attempt: Option<Attempt>,
+}
+
+/// A script that has been started with certain values.
+#[derive(Debug)]
+struct Attempt {
+    sample_rate: u32,
+    values: Values,
+    result: Result<Arc<Instance>, ErrorKind>,
+    /// Whether clients know that the engine has stopped it.
+    is_failure_known: bool,
+}
+
+impl Attempt {
+    fn new(program: &Arc<Program>, sample_rate: u32, values: Values) -> Self {
+        let instance = Instance::new(Arc::clone(program), f64::from(sample_rate), &values);
+        Self {
+            sample_rate,
+            values,
+            result: instance.map(Arc::new),
+            is_failure_known: false,
+        }
+    }
+
+    fn failure(&self) -> Option<ErrorKind> {
+        match &self.result {
+            Ok(instance) => instance.failure(),
+            Err(kind) => Some(*kind),
+        }
+    }
+
+    /// Whether this can go on with other values.
+    fn takes_values(&self) -> bool {
+        let can_change = |i: &Arc<Instance>| i.takes_values() && i.failure().is_none();
+        self.result.as_ref().is_ok_and(can_change)
+    }
+}
+
+impl Script {
+    fn load(store: &Store, name: &str) -> Self {
+        let program = match store.load_script(name) {
+            Ok(source) => Program::compile(&source).map(Arc::new),
+            Err(e) => {
+                eprintln!("koondsp-daemon: cannot use script: {e}");
+                Err(ScriptError::general(ErrorKind::Missing))
+            }
+        };
+        Self {
+            name: name.to_owned(),
+            program,
+            attempt: None,
+        }
+    }
+
+    fn describe(&self) -> koondsp_ipc::Script {
+        let failure = || self.attempt.as_ref().and_then(Attempt::failure);
+        koondsp_ipc::Script {
+            metadata: self.program.as_ref().ok().map(|p| p.metadata().clone()),
+            error: match &self.program {
+                Ok(_) => failure().map(ScriptError::general),
+                Err(error) => Some(error.clone()),
+            },
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Session {
     store: Store,
@@ -59,6 +135,7 @@ pub struct Session {
     controls: Option<Controls>,
     sample_rate: u32,
     impulse: Option<Loaded>,
+    script: Option<Script>,
     meters: Meters,
     meters_read: Option<Instant>,
 }
@@ -78,6 +155,7 @@ impl Session {
             controls: None,
             sample_rate: DEFAULT_SAMPLE_RATE as u32,
             impulse: None,
+            script: None,
             meters: Meters::default(),
             meters_read: None,
         };
@@ -90,6 +168,8 @@ impl Session {
     pub fn connect_engine(&mut self) -> Engine {
         let (controls, engine) = engine::create();
         self.controls = Some(controls);
+        // What the earlier engine has of it will not come back.
+        self.script = None;
         self.update_engine();
         engine
     }
@@ -130,6 +210,7 @@ impl Session {
     pub fn respond(&mut self, request: Request) -> Result<Response, StoreError> {
         match request {
             Request::Poll => {
+                self.notice_script_failure();
                 return Ok(Response::Live {
                     revision: self.revision,
                     meters: self.read_meters(),
@@ -168,6 +249,28 @@ impl Session {
             Request::DeleteImpulse { name } => {
                 self.store.delete_impulse(&name)?;
                 self.impulse.take_if(|loaded| loaded.name == name);
+                self.revision += 1;
+                self.update_engine();
+            }
+            Request::ImportScript { path } => {
+                let name = self.store.import_script(Path::new(&path))?;
+                let mut preset = self.preset.clone();
+                preset.effects.liveprog = Liveprog {
+                    enabled: true,
+                    script: Some(name),
+                    values: BTreeMap::new(),
+                };
+                self.script = None;
+                self.set_preset(preset);
+            }
+            Request::DeleteScript { name } => {
+                self.store.delete_script(&name)?;
+                self.script.take_if(|script| script.name == name);
+                self.revision += 1;
+                self.update_engine();
+            }
+            Request::ReloadScript => {
+                self.script = None;
                 self.revision += 1;
                 self.update_engine();
             }
@@ -233,6 +336,8 @@ impl Session {
                     is_shortened: kernel.is_shortened(),
                 })
             }),
+            scripts: self.store.scripts()?,
+            script: self.script.as_ref().map(Script::describe),
         })
     }
 
@@ -361,10 +466,60 @@ impl Session {
 
     fn update_engine(&mut self) {
         self.prepare_impulse();
+        self.prepare_script();
         if let Some(controls) = &mut self.controls {
             let content = self.impulse.as_ref().and_then(|l| l.content.as_ref());
             controls.set_kernel(content.map(|(_, kernel)| Arc::clone(kernel)));
+            let attempt = self.script.as_ref().and_then(|s| s.attempt.as_ref());
+            controls.set_script(attempt.and_then(|attempt| {
+                let instance = attempt.result.as_ref().ok()?;
+                Some((Arc::clone(instance), attempt.values))
+            }));
             controls.set(&self.preset, self.persistent.enabled);
+        }
+    }
+
+    /// Makes sure that `script` is what the preset asks for and, if it is to be heard, that it is
+    /// ready for the current sample rate and values.
+    fn prepare_script(&mut self) {
+        let settings = &self.preset.effects.liveprog;
+        let Some(name) = &settings.script else {
+            self.script = None;
+            return;
+        };
+        if self.script.as_ref().is_none_or(|s| s.name != *name) {
+            self.script = Some(Script::load(&self.store, name));
+        }
+        let Some(script) = &mut self.script else {
+            return;
+        };
+        let is_heard = settings.enabled && self.persistent.enabled && self.controls.is_some();
+        let Some(program) = script.program.as_ref().ok().filter(|_| is_heard) else {
+            // When it is turned on again, it starts over instead of playing old echoes.
+            script.attempt = None;
+            return;
+        };
+        let values = program.values(&settings.values);
+        match &mut script.attempt {
+            Some(attempt)
+                if attempt.sample_rate == self.sample_rate
+                    && (attempt.values == values || attempt.takes_values()) =>
+            {
+                attempt.values = values;
+            }
+            attempt => *attempt = Some(Attempt::new(program, self.sample_rate, values)),
+        }
+    }
+
+    /// The engine stops scripts that take too long. Clients learn of it as of any other change.
+    fn notice_script_failure(&mut self) {
+        let attempt = self.script.as_mut().and_then(|s| s.attempt.as_mut());
+        if let Some(attempt) = attempt
+            && !attempt.is_failure_known
+            && attempt.failure().is_some()
+        {
+            attempt.is_failure_known = true;
+            self.revision += 1;
         }
     }
 
@@ -693,6 +848,119 @@ mod tests {
         // A copy under the same name is found again.
         assert!(ask(&mut s, import(&file)).impulse.is_some());
         assert!((level(96_000.0) - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scripts_play_with_the_values_of_the_preset() {
+        let (dir, mut s) = prepared();
+        ask(&mut s, Request::SetPreset { preset: sound(0.0) });
+        let mut engine = s.connect_engine();
+        let mut level = |rate: f64| {
+            let mut last = 0.0;
+            for _ in 0..20 {
+                engine.process(rate, 4800, |_| [0.5; 2], |_, [l, _]| last = l);
+            }
+            last
+        };
+        // Without @slider, so every new value starts it over.
+        let file = dir.path().join("Gain.eel");
+        let script = "desc: Gain\ngain:0.5<0,2>Gain\n@init\ng = gain;\n@sample\nspl0 *= g;";
+        std::fs::write(&file, script).unwrap();
+        let import = Request::ImportScript {
+            path: file.to_str().unwrap().into(),
+        };
+        let st = ask(&mut s, import);
+        assert_eq!(st.scripts, ["Gain"]);
+        let liveprog = &st.preset.effects.liveprog;
+        assert!(liveprog.enabled && liveprog.script.as_deref() == Some("Gain"));
+        let info = st.script.unwrap();
+        assert_eq!(info.error, None);
+        assert_eq!(info.metadata.unwrap().params[0].name, "gain");
+        assert_eq!(level(48_000.0), 0.25);
+
+        let mut preset = st.preset;
+        let values = &mut preset.effects.liveprog.values;
+        values.insert("gain".into(), 1.5);
+        ask(&mut s, Request::SetPreset { preset });
+        assert_eq!(level(48_000.0), 0.75);
+
+        // The engine changes its rate by itself, the session follows.
+        assert_eq!(level(96_000.0), 0.5);
+        s.set_sample_rate(96_000);
+        assert_eq!(level(96_000.0), 0.75);
+
+        // The copy can be edited and read again.
+        let copy = dir.path().join("liveprog/Gain.eel");
+        std::fs::write(&copy, script.replace("g = gain", "g = gain / 3")).unwrap();
+        ask(&mut s, Request::ReloadScript);
+        assert_eq!(level(96_000.0), 0.25);
+        std::fs::write(&copy, "@sample\nspl0 = ;").unwrap();
+        let info = ask(&mut s, Request::ReloadScript).script.unwrap();
+        assert_eq!(info.error.unwrap().line, Some(2));
+        assert_eq!(info.metadata, None);
+        assert_eq!(level(96_000.0), 0.5);
+
+        let name = "Gain".into();
+        let st = ask(&mut s, Request::DeleteScript { name });
+        assert!(st.scripts.is_empty());
+        let error = st.script.unwrap().error.unwrap();
+        assert_eq!(error.kind, ErrorKind::Missing);
+    }
+
+    #[test]
+    fn built_in_scripts_take_values_without_starting_over() {
+        let (_dir, mut s) = prepared();
+        let _engine = s.connect_engine();
+        let mut preset = sound(0.0);
+        preset.effects.liveprog.enabled = true;
+        preset.effects.liveprog.script = Some("builtin/stereowide".into());
+        let request = |preset: &Preset| Request::SetPreset {
+            preset: preset.clone(),
+        };
+        let instance = |s: &Session| {
+            let attempt = s.script.as_ref()?.attempt.as_ref()?;
+            attempt.result.as_ref().ok().map(Arc::clone)
+        };
+        ask(&mut s, request(&preset));
+        let first = instance(&s).unwrap();
+        let values = &mut preset.effects.liveprog.values;
+        values.insert("width".into(), 200.0);
+        ask(&mut s, request(&preset));
+        assert!(Arc::ptr_eq(&first, &instance(&s).unwrap()));
+
+        // After a break, nothing of the old state is left.
+        ask(&mut s, Request::SetEnabled { enabled: false });
+        assert!(instance(&s).is_none());
+        let st = ask(&mut s, Request::SetEnabled { enabled: true });
+        assert!(!Arc::ptr_eq(&first, &instance(&s).unwrap()));
+        assert!(st.scripts.is_empty() && st.script.unwrap().metadata.is_some());
+    }
+
+    #[test]
+    fn clients_learn_that_the_engine_has_stopped_a_script() {
+        let (dir, mut s) = prepared();
+        let mut engine = s.connect_engine();
+        for (code, at_once) in [
+            ("@init\nwhile(1);\n@sample\n1;", true),
+            ("@sample\nwhile(1);", false),
+        ] {
+            let file = dir.path().join("Slow.eel");
+            std::fs::write(&file, code).unwrap();
+            let import = Request::ImportScript {
+                path: file.to_str().unwrap().into(),
+            };
+            let st = ask(&mut s, import);
+            assert_eq!(st.script.unwrap().error.is_some(), at_once);
+            engine.process(48_000.0, 9600, |_| [0.5; 2], |_, _| {});
+            s.respond(Request::Poll).unwrap();
+            let after = state(&mut s);
+            assert!(after.revision > st.revision);
+            let error = after.script.clone().unwrap().error.unwrap();
+            assert_eq!(error.kind, ErrorKind::TooSlow);
+            // Only once.
+            s.respond(Request::Poll).unwrap();
+            assert_eq!(state(&mut s), after);
+        }
     }
 
     #[test]

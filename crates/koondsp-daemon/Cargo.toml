@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 koondsp-core.workspace = true
 koondsp-ipc.workspace = true
+koondsp-liveprog.workspace = true
 # v0_3_34 adds streams that are triggered by another one.
 pipewire = { version = "0.10", features = ["v0_3_50"] }
 signal-hook = "0.4"

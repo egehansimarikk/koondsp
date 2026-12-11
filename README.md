@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/PipeWire-native-brightgreen" alt="Native PipeWire support">
 </p>
 
-![AutoEQ page with a measured, target and predicted frequency response](assets/screenshots/autoeq.png)
+![Overview with the frequency response and a switch for every part of the signal chain](assets/screenshots/overview.png)
 
 ## Features
 
@@ -43,6 +43,14 @@
 - **Crossfeed** in the manner of bs2b, with its Default, Chu Moy and Jan Meier settings or your own.
 - **Stereo width** from mono to 200 %. The mono sum always stays the same.
 - **Bass boost** that holds back by itself when the bass is already loud.
+- **Tube warmth** with adjustable drive and even harmonics, oversampled so that no false tones appear.
+- **Compressor**, linked between the channels, that measures the mean level or peaks, with a soft
+  knee.
+- **Reverb** with room size, pre-delay, damping, stereo spread, low and high cut, and five presets
+  from a studio booth to an ambient space.
+- **Liveprog scripts.** Run effects written in EEL2, as JamesDSP does, with a slider for each of
+  their parameters. Six scripts are included, and [you can write your own](#liveprog-scripts).
+- **ViPER-DDC import.** `.vdc` files for JamesDSP and ViPER4Android work at every sample rate.
 - **Tray icon** for switching profiles and presets and for bypassing. Closing the window hides it
   there, which you can turn off in the settings. Sound is processed whether the interface runs or not.
 - **Equalizer APO import and export**, including corner-frequency shelves, bandwidth in octaves and
@@ -53,7 +61,9 @@
 - **Material 3 interface** in English and Turkish, with five themes and custom accent colors that
   change without a restart.
 
-![Effects page with bass boost, convolver, crossfeed and stereo width](assets/screenshots/effects.png)
+![AutoEQ with a measured, target and predicted frequency response](assets/screenshots/autoeq.png)
+
+![Liveprog page with a list of scripts and the parameters of one of them](assets/screenshots/liveprog.png)
 
 ## Installation
 
@@ -99,10 +109,10 @@ RUN dnf install -y /tmp/koondsp.rpm && rm /tmp/koondsp.rpm \
 
 1. Get a frequency response measurement of your model as a text or CSV file with frequency and level
    columns. Squiglink sites and the AutoEq project offer many.
-2. On the **AutoEQ** page, load it and choose a target. In-ear targets only suit in-ear measurements,
+2. Under **Parametric**, switch to **AutoEQ**, load it and choose a target. In-ear targets only suit in-ear measurements,
    and a target must match the type of measurement rig (see
    [the notes on the bundled targets](crates/koondsp-autoeq/targets/README.md)).
-3. Select **Generate equalizer**, then adjust the result on the **Equalizer** page if you like.
+3. Select **Generate equalizer**, then adjust the result under **Bands** if you like.
 4. Save it as a profile. Turn on **Use this profile for this device** to have it applied whenever
    this output is in use. Assignments for all outputs are under **Settings**.
 
@@ -111,9 +121,12 @@ fades out there unless you turn that off.
 
 ## Notes on the effects
 
-- Sound passes the convolver first, then preamp, parametric and graphic equalizer, bass boost, stereo
-  width, crossfeed and limiter.
-- The automatic preamp accounts for both equalizers, but not for bass boost, which limits itself.
+- Sound passes the convolver first, then preamp, ViPER-DDC, parametric and graphic equalizer, bass
+  boost, tube, stereo width, crossfeed, reverb, Liveprog, compressor and limiter.
+- The automatic preamp accounts for ViPER-DDC and both equalizers, but not for bass boost, which
+  limits itself.
+- A `.vdc` file contains filters for 44.1 and 48 kHz. At other rates, they are converted such that
+  their frequencies stay the same.
 - An impulse response that would amplify some frequencies is turned down until it no longer does.
 - Responses can have up to 262,144 samples (5.5 s at 48 kHz). Anything after that is cut off, and the
   interface says so.
@@ -121,6 +134,50 @@ fades out there unless you turn that off.
   you hear dropouts there, use a shorter response or a larger buffer.
 - GNOME only shows tray icons with an extension such as AppIndicator. Without a tray, closing the
   window ends the interface.
+
+## Liveprog scripts
+
+A script is a text file in the language EEL2 that changes the samples `spl0` and `spl1`. Lines at the
+top describe its parameters:
+
+```
+desc: Stereo balance
+// @param balance 0 <-100, 100, 1> Balance (%)
+//@tr balance Denge (%)
+
+@init
+smooth = 1 - exp(-1 / (0.02 * srate));
+left = right = 1;
+
+@slider
+left_wanted = min(1, 1 - balance / 100);
+right_wanted = min(1, 1 + balance / 100);
+
+@sample
+left += (left_wanted - left) * smooth;
+right += (right_wanted - right) * smooth;
+spl0 *= left;
+spl1 *= right;
+```
+
+- Parameters can also be written as in JamesDSP and JSFX: `balance:0<-100,100,1>Balance (%)`. With
+  `<0,2,1{Off,Low,High}>`, they become a choice.
+- `@init` runs at the start and after a change of the sample rate, `@slider` after every change of a
+  parameter, and `@sample` for every frame. Scripts without `@slider` start over when a parameter
+  changes.
+- All operators of EEL2 are supported, as well as `loop`, `while`, functions with `local` and
+  `instance`, memory such as `buffer[i]`, `memset`, `memcpy`, `rand` and the usual mathematical
+  functions. FFT, strings, files and the filter functions built into JamesDSP are not.
+- The interface copies imported scripts to `~/.config/koondsp/liveprog`. Edit the copy and select
+  **Reload** to hear the result. Mistakes are shown with their line.
+- A script that takes too long is stopped, and the sound passes without it. At 48 kHz, it may use
+  about 6000 instructions per frame.
+
+To check scripts and measure their load without playing them:
+
+```sh
+cargo run --release -p koondsp-liveprog --example check -- script.eel
+```
 
 ## Building
 
@@ -165,20 +222,22 @@ scripts/render-icons.sh
 ```mermaid
 flowchart LR
     ui["koondsp-ui<br>Slint interface"] -- "JSON over Unix socket" --> daemon["koondsp-daemon<br>systemd service or child process"]
-    daemon --> files[("~/.config/koondsp<br>TOML and WAV files")]
+    daemon --> files[("~/.config/koondsp<br>TOML, WAV and EEL files")]
     apps["Applications"] --> sink["Kōon DSP<br>Virtual Sink"]
     sink --> engine["DSP engine<br>real-time thread"] --> out["Current output"]
     daemon -- "lock-free snapshots" --> engine
     engine -- "peaks" --> daemon
     ui --> autoeq["koondsp-autoeq<br>curve fitting"]
     autoeq --> core["koondsp-core<br>filter math, presets"]
+    core --> liveprog["koondsp-liveprog<br>script compiler and machine"]
     ui --> core
     daemon --> core
 ```
 
 | Crate | Contents |
 | --- | --- |
-| `koondsp-core` | Filters, effects, convolver, limiter, real-time engine, response calculation, preset import |
+| `koondsp-core` | Filters, effects, convolver, reverb, limiter, real-time engine, response calculation, preset import |
+| `koondsp-liveprog` | Compiler and real-time virtual machine for EEL scripts, and the included scripts |
 | `koondsp-autoeq` | Curve parsing, alignment and smoothing, bundled targets, Levenberg–Marquardt solver |
 | `koondsp-ipc` | Messages between interface and service, with a blocking client |
 | `koondsp-daemon` | PipeWire streams, output detection, profiles and settings |

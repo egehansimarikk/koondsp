@@ -394,6 +394,45 @@ fn impulse_responses_are_converted_to_the_rate_of_the_graph() {
 
 #[test]
 #[ignore = "needs PipeWire and WirePlumber"]
+fn scripts_start_over_when_the_rate_of_the_graph_changes() {
+    let session = Session::start();
+    let _player = session.play_tone();
+    session.wait_for("sound", |s| s.meters().output[0] > 0.1);
+    let file = session.dir.path().join("half.eel");
+    // Silent at any rate other than the one `@init` was run for
+    let script = "gain:0.25<0,1>Gain\n@init\nstep = 1 / srate;\n@sample\n\
+                  spl0 *= gain * (step * srate == 1); spl1 = spl0;";
+    fs::write(&file, script).unwrap();
+    let state = session.request(&Request::ImportScript {
+        path: file.to_str().unwrap().into(),
+    });
+    assert_eq!(state.script.unwrap().error, None);
+    assert_level(session.meters().output[0], TONE_LEVEL / 4.0);
+
+    let mut preset = state.preset;
+    let values = &mut preset.effects.liveprog.values;
+    values.insert("gain".into(), 0.5);
+    session.request(&Request::SetPreset { preset });
+    for rate in [44_100, 48_000] {
+        session.set_graph("clock.force-rate", rate);
+        assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+        let recording = session.record("hw1", rate, || thread::sleep(Duration::from_secs(1)));
+        let worst = discontinuity(&recording, f64::from(rate));
+        assert!(worst < 2e-3, "{rate} Hz: jump of {worst}");
+    }
+
+    let mut preset = preamp(-20.0);
+    preset.effects.tube.enabled = true;
+    preset.effects.reverb.enabled = true;
+    preset.effects.compressor.enabled = true;
+    let state = session.request(&Request::SetPreset { preset });
+    assert_eq!(state.script, None);
+    let level = session.meters().output[0];
+    assert!((0.03..0.15).contains(&level), "{level}");
+}
+
+#[test]
+#[ignore = "needs PipeWire and WirePlumber"]
 fn profiles_follow_the_output() {
     let session = Session::start();
     let _player = session.play_tone();

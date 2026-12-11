@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+desc: DC offset high-pass blocker
+author: The Kōon DSP contributors
+
+cutoff:5<1,40,0.5>Cutoff (Hz)
+
+//@tr desc DC kaymasını engelleyen yüksek geçiren filtre
+//@tr cutoff Kesim (Hz)
+
+@slider
+keep = exp(-2 * $pi * cutoff / srate);
+
+@sample
+y0 = spl0 - x0 + keep * y0;
+y1 = spl1 - x1 + keep * y1;
+x0 = spl0;
+x1 = spl1;
+spl0 = y0;
+spl1 = y1;

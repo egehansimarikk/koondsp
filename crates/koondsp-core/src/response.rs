@@ -26,23 +26,43 @@ pub fn standard_grid() -> Vec<f64> {
 /// Combined gain of a chain, in dB, at every frequency of `freqs`. Excludes any preamp.
 #[must_use]
 pub fn chain_response_db(filters: &[Filter], freqs: &[f64], sample_rate: f64) -> Vec<f64> {
-    let chain = active_coefficients(filters, sample_rate);
+    sections_response_db(&coefficients(filters, sample_rate), freqs, sample_rate)
+}
+
+/// Like [`chain_response_db`], for filters that are given by their coefficients.
+#[must_use]
+pub fn sections_response_db(chain: &[Coefficients], freqs: &[f64], sample_rate: f64) -> Vec<f64> {
     freqs
         .iter()
-        .map(|&f| chain_at_phi(&chain, phi(f, sample_rate)))
+        .map(|&f| chain_at_phi(chain, phi(f, sample_rate)))
         .collect()
 }
 
 /// Highest gain of the chain between DC and Nyquist, in dB.
 #[must_use]
 pub fn peak_gain_db(filters: &[Filter], sample_rate: f64) -> f64 {
-    let chain = active_coefficients(filters, sample_rate);
-    let nyquist = sample_rate / 2.0;
-    let at = |freq: f64| chain_at_phi(&chain, phi(freq, sample_rate));
+    let centres = filters.iter().map(|f| f.freq);
+    highest_gain_db(&coefficients(filters, sample_rate), centres, sample_rate)
+}
 
-    // Filter centres join the grid so that a resonance narrower than a grid step is not missed.
+/// Like [`peak_gain_db`], for filters that are given by their coefficients.
+#[must_use]
+pub fn sections_peak_gain_db(chain: &[Coefficients], sample_rate: f64) -> f64 {
+    let resonances = chain.iter().filter_map(|c| c.resonance(sample_rate));
+    highest_gain_db(chain, resonances, sample_rate)
+}
+
+/// `centres` join the grid, so that a resonance narrower than a grid step is not missed.
+fn highest_gain_db(
+    chain: &[Coefficients],
+    centres: impl Iterator<Item = f64>,
+    sample_rate: f64,
+) -> f64 {
+    let nyquist = sample_rate / 2.0;
+    let at = |freq: f64| chain_at_phi(chain, phi(freq, sample_rate));
+
     let mut freqs = log_grid(5.0, nyquist, POINTS_PER_OCTAVE);
-    freqs.extend(filters.iter().map(|f| f.freq).filter(|f| *f < nyquist));
+    freqs.extend(centres.filter(|f| *f < nyquist));
     freqs.extend([0.0, nyquist]);
     freqs.retain(|f| f.is_finite() && *f >= 0.0);
     freqs.sort_by(f64::total_cmp);
@@ -67,7 +87,9 @@ pub fn auto_preamp_db(filters: &[Filter], sample_rate: f64) -> f64 {
     0.0 - peak_gain_db(filters, sample_rate).max(0.0)
 }
 
-fn active_coefficients(filters: &[Filter], sample_rate: f64) -> Vec<Coefficients> {
+/// Filters that are turned on, by their coefficients.
+#[must_use]
+pub fn coefficients(filters: &[Filter], sample_rate: f64) -> Vec<Coefficients> {
     filters
         .iter()
         .filter(|f| f.enabled)

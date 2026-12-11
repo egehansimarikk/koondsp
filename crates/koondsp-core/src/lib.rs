@@ -6,8 +6,10 @@
 
 pub mod bass;
 pub mod biquad;
+pub mod compressor;
 pub mod convolver;
 pub mod crossfeed;
+pub mod ddc;
 pub mod effects;
 pub mod engine;
 pub mod eqapo;
@@ -18,7 +20,10 @@ pub mod impulse;
 pub mod limiter;
 pub mod preset;
 pub mod response;
+pub mod reverb;
+pub mod script;
 pub mod stereo;
+pub mod tube;
 
 pub use biquad::{Biquad, Coefficients, Filter, FilterKind};
 pub use effects::Effects;

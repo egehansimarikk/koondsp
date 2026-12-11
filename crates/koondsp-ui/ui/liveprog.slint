@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Programmable effect: a list of scripts, and a slider for every parameter of the one in use.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Backend, Dialog, ScriptProblem } from "backend.slint";
+import { Button, ButtonStyle, Card, Dropdown, IconButton, Label, SliderRow, Switch } from "widgets.slint";
+
+component Heading inherits Label {
+    height: 28px;
+    color: Theme.scheme.primary;
+    font-size: Theme.label;
+    font-weight: 600;
+}
+
+component ScriptRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+
+    height: 40px;
+    border-radius: 12px;
+    background: root.selected ? Theme.scheme.secondary-container
+        : touch.has-hover ? Theme.scheme.surface-container-high : transparent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.scheme.primary;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Label {
+            text: root.text;
+            color: root.selected ? Theme.scheme.on-secondary-container : Theme.scheme.on-surface;
+        }
+    }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
+component ScriptList inherits Card {
+    width: 288px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 40px;
+            spacing: 4px;
+            Label { text: @tr("Scripts"); font-size: Theme.title; font-weight: 600; horizontal-stretch: 1; }
+            IconButton {
+                icon: @image-url("icons/import.svg");
+                label: @tr("Import script…");
+                enabled: Backend.daemon-connected;
+                clicked => { Backend.import-script(); }
+            }
+            IconButton {
+                icon: @image-url("icons/delete.svg");
+                label: @tr("Delete script");
+                enabled: Backend.daemon-connected && Backend.script >= 0 && Backend.script < Backend.own-script-count;
+                clicked => { Backend.dialog = Dialog.delete-script; }
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                if Backend.own-script-count > 0: Heading { text: @tr("My scripts"); }
+                for script[i] in Backend.scripts: VerticalLayout {
+                    if i == Backend.own-script-count: Heading { text: @tr("Included scripts"); }
+                    ScriptRow {
+                        text: script;
+                        selected: i == Backend.script;
+                        clicked => { Backend.select-script(i); }
+                    }
+                }
+            }
+        }
+        Label {
+            text: @tr("Your scripts are in {}", "~/.config/koondsp/liveprog");
+            color: Theme.scheme.on-surface-variant;
+            font-size: Theme.label;
+            wrap: word-wrap;
+            overflow: clip;
+        }
+    }
+}
+
+component Problem inherits Rectangle {
+    property <string> reason:
+        Backend.script-problem == ScriptProblem.missing ? @tr("This script no longer exists.")
+        : Backend.script-problem == ScriptProblem.syntax ? @tr("Mistake near “{}”", Backend.script-problem-detail)
+        : Backend.script-problem == ScriptProblem.unknown-function ? @tr("There is no function “{}”", Backend.script-problem-detail)
+        : Backend.script-problem == ScriptProblem.arguments ? @tr("Wrong number of arguments for “{}”", Backend.script-problem-detail)
+        : Backend.script-problem == ScriptProblem.unsupported ? @tr("“{}” is not supported", Backend.script-problem-detail)
+        : Backend.script-problem == ScriptProblem.recursion ? @tr("“{}” calls itself", Backend.script-problem-detail)
+        : Backend.script-problem == ScriptProblem.too-large ? @tr("This script is too large.")
+        : Backend.script-problem == ScriptProblem.no-sample ? @tr("This script has no @sample section.")
+        : Backend.script-problem == ScriptProblem.too-slow ? @tr("This script was stopped because it takes too long.")
+        : @tr("This script was stopped because it yields no valid sound.");
+
+    height: 44px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.scheme.error;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Label {
+            text: Backend.script-problem-line > 0
+                ? @tr("Line {}: {}", Backend.script-problem-line, root.reason)
+                : root.reason;
+            color: Theme.scheme.error;
+            accessible-live-region: polite;
+        }
+    }
+}
+
+component Parameters inherits Card {
+    property <length> label-width: 190px;
+
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label {
+                    text: Backend.script-name != "" ? Backend.script-name : @tr("No script selected");
+                    font-size: Theme.title;
+                    font-weight: 600;
+                }
+                if Backend.script-description != "": Label {
+                    text: Backend.script-description;
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: Theme.label;
+                }
+            }
+            Button {
+                text: @tr("Reload");
+                icon: @image-url("icons/reload.svg");
+                style: ButtonStyle.text;
+                enabled: Backend.daemon-connected && Backend.script-name != "";
+                clicked => { Backend.reload-script(); }
+            }
+            Button {
+                text: @tr("Reset");
+                icon: @image-url("icons/reset.svg");
+                style: ButtonStyle.text;
+                enabled: Backend.script-is-changed;
+                clicked => { Backend.reset-script(); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    label: @tr("Enable script");
+                    checked: Backend.liveprog-enabled;
+                    enabled: Backend.script-name != "";
+                    toggled(on) => { Backend.set-liveprog-enabled(on); }
+                }
+            }
+        }
+        if Backend.script-problem != ScriptProblem.none: Problem { }
+        if Backend.script-params.length == 0 && Backend.script-problem == ScriptProblem.none: Label {
+            text: Backend.script-name != "" ? @tr("This script has no parameters.")
+                : @tr("Choose a script from the list, or import one for JamesDSP.");
+            color: Theme.scheme.on-surface-variant;
+            vertical-alignment: top;
+            vertical-stretch: 1;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: 6px;
+                for param[i] in Backend.script-params: VerticalLayout {
+                    if param.options.length == 0: SliderRow {
+                        label: param.label;
+                        label-width: root.label-width;
+                        unit: param.unit;
+                        value: param.value;
+                        minimum: param.minimum;
+                        maximum: param.maximum;
+                        step: param.step;
+                        decimals: param.decimals;
+                        enabled: Backend.liveprog-enabled;
+                        edited(v) => { Backend.set-script-param(i, v); }
+                    }
+                    if param.options.length > 0: HorizontalLayout {
+                        spacing: 12px;
+                        Label {
+                            width: root.label-width;
+                            text: param.label;
+                            color: Theme.scheme.on-surface-variant;
+                        }
+                        Dropdown {
+                            width: 240px;
+                            label: param.label;
+                            options: param.options;
+                            current: Math.round(param.value - param.minimum);
+                            enabled: Backend.liveprog-enabled;
+                            selected(n) => { Backend.set-script-param(i, param.minimum + n); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component LiveprogPage inherits HorizontalLayout {
+    spacing: 16px;
+    ScriptList { }
+    Parameters { }
+}

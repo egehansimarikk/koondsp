@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Settings and profiles as TOML files, and impulse responses as WAV files, all of them below
-//! `~/.config/koondsp`.
+//! Settings and profiles as TOML files, impulse responses as WAV files and scripts as EEL files, all
+//! of them below `~/.config/koondsp`.
 
 use std::{
     collections::BTreeMap,
@@ -12,11 +12,14 @@ use koondsp_core::{
     Preset, factory,
     impulse::{Impulse, ImpulseError},
 };
+use koondsp_liveprog::{ErrorKind, Program, builtin};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 /// Larger files cannot be impulse responses.
 const MAX_IMPULSE_SIZE: u64 = 256 * 1024 * 1024;
+/// Larger files cannot be scripts.
+const MAX_SCRIPT_SIZE: u64 = 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -30,6 +33,8 @@ pub enum StoreError {
     InvalidPreset,
     #[error(transparent)]
     Impulse(#[from] ImpulseError),
+    #[error("the file is not a script")]
+    NoScript,
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
     #[error("{path}: {source}")]
@@ -87,7 +92,7 @@ impl Store {
     /// Opens the store, creating its directories, and reads the last state. A damaged state file
     /// is set aside as `state.toml.bad`, so that it can neither block the service nor be lost.
     pub fn open(dir: PathBuf) -> Result<(Self, Persistent), StoreError> {
-        for name in ["profiles", "impulses"] {
+        for name in ["profiles", "impulses", "liveprog"] {
             let dir = dir.join(name);
             fs::create_dir_all(&dir).map_err(io_error(&dir))?;
         }
@@ -191,13 +196,19 @@ impl Store {
 
     /// Copies a WAV file into the collection and returns its name there.
     pub fn import_impulse(&self, source: &Path) -> Result<String, StoreError> {
-        let metadata = fs::metadata(source).map_err(io_error(source))?;
-        if !metadata.is_file() || metadata.len() > MAX_IMPULSE_SIZE {
-            return Err(io_error(source)(io::ErrorKind::InvalidInput.into()));
-        }
-        let content = fs::read(source).map_err(io_error(source))?;
+        let content = read_limited(source, MAX_IMPULSE_SIZE)?;
         Impulse::read(content.as_slice())?;
+        self.import(source, &content, |name| self.impulse_path(name))
+    }
 
+    /// Writes content under the name of the file it came from, and returns the name. If that is
+    /// taken by something else, a number is added.
+    fn import(
+        &self,
+        source: &Path,
+        content: &[u8],
+        path: impl Fn(&str) -> Result<PathBuf, StoreError>,
+    ) -> Result<String, StoreError> {
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let stem = stem.trim().trim_start_matches('.');
         for number in 1.. {
@@ -205,9 +216,9 @@ impl Store {
                 1 => stem.to_owned(),
                 _ => format!("{stem} ({number})"),
             };
-            let path = self.impulse_path(&name)?;
+            let path = path(&name)?;
             if !path.exists() {
-                write_bytes(&path, &content)?;
+                write_bytes(&path, content)?;
                 return Ok(name);
             }
             // Importing the same file again must not fill up the collection.
@@ -220,6 +231,42 @@ impl Store {
 
     pub fn delete_impulse(&self, name: &str) -> Result<(), StoreError> {
         remove(name, self.impulse_path(name)?)
+    }
+
+    /// Names of the user's scripts in alphabetical order.
+    pub fn scripts(&self) -> Result<Vec<String>, StoreError> {
+        self.names("liveprog", ".eel")
+    }
+
+    /// Reads the text of a script of the user or of a built-in one.
+    pub fn load_script(&self, name: &str) -> Result<String, StoreError> {
+        if builtin::is_builtin(name) {
+            return builtin::find(name)
+                .map(|script| script.source.to_owned())
+                .ok_or_else(|| StoreError::NotFound(name.to_owned()));
+        }
+        let content = read_limited(&self.script_path(name)?, MAX_SCRIPT_SIZE)?;
+        // Old scripts may have comments in other encodings.
+        Ok(String::from_utf8_lossy(&content).into_owned())
+    }
+
+    /// Copies a script into the collection and returns its name there. Mistakes in it are no
+    /// obstacle, because they can be corrected there as well.
+    pub fn import_script(&self, source: &Path) -> Result<String, StoreError> {
+        let content = read_limited(source, MAX_SCRIPT_SIZE)?;
+        let text = String::from_utf8_lossy(&content);
+        if Program::compile(&text).is_err_and(|e| e.kind == ErrorKind::NoSample) {
+            return Err(StoreError::NoScript);
+        }
+        self.import(source, &content, |name| self.script_path(name))
+    }
+
+    pub fn delete_script(&self, name: &str) -> Result<(), StoreError> {
+        remove(name, self.script_path(name)?)
+    }
+
+    fn script_path(&self, name: &str) -> Result<PathBuf, StoreError> {
+        self.path("liveprog", name, "eel")
     }
 
     fn impulse_path(&self, name: &str) -> Result<PathBuf, StoreError> {
@@ -237,6 +284,14 @@ impl Store {
             Err(StoreError::InvalidName(name.to_owned()))
         }
     }
+}
+
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, StoreError> {
+    let metadata = fs::metadata(path).map_err(io_error(path))?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(io_error(path)(io::ErrorKind::InvalidInput.into()));
+    }
+    fs::read(path).map_err(io_error(path))
 }
 
 /// Names double as file names, so they must not be able to leave their directory.
@@ -311,11 +366,19 @@ pub mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (store, state) = Store::open(dir.path().into()).unwrap();
         assert_eq!(state, Persistent::default());
+        let mut everything = preset();
+        let effects = &mut everything.effects;
+        effects.reverb.enabled = true;
+        effects.compressor.enabled = true;
+        effects.tube.drive = 0.1 + 0.2;
+        effects.ddc.sections_44100 = vec![[1.0, 0.0, 0.0, -1.0 / 3.0, 0.0]; 3];
+        effects.liveprog.script = Some("builtin/hadamVerb".into());
+        effects.liveprog.values = BTreeMap::from([("mix".into(), 12.5)]);
         let state = Persistent {
             enabled: false,
             general: General {
                 profile: Some("A".into()),
-                preset: preset(),
+                preset: everything,
             },
             devices: BTreeMap::from([(
                 "alsa_output.pci-0000_00_1f.3.analog-stereo#headphones".into(),
@@ -465,6 +528,44 @@ pub mod tests {
         assert!(matches!(
             store.load_impulse("../config"),
             Err(StoreError::InvalidName(_))
+        ));
+    }
+
+    #[test]
+    fn scripts_are_copied_listed_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = Store::open(dir.path().join("config")).unwrap();
+        let source = dir.path().join("Genişlik.eel");
+        fs::write(&source, "@sample\nspl0 = spl1;").unwrap();
+        assert_eq!(store.import_script(&source).unwrap(), "Genişlik");
+        assert_eq!(store.import_script(&source).unwrap(), "Genişlik");
+        // With a mistake and an old encoding, but still a script
+        fs::write(&source, b"// \xfe\n@sample\nspl0 = ;").unwrap();
+        assert_eq!(store.import_script(&source).unwrap(), "Genişlik (2)");
+        assert_eq!(store.scripts().unwrap(), ["Genişlik", "Genişlik (2)"]);
+        assert!(store.load_script("Genişlik").unwrap().contains("spl1"));
+
+        fs::write(&source, "Dear diary").unwrap();
+        let result = store.import_script(&source);
+        assert!(matches!(result, Err(StoreError::NoScript)));
+        store.delete_script("Genişlik").unwrap();
+        assert!(store.load_script("Genişlik").is_err());
+        assert!(matches!(
+            store.load_script("../state"),
+            Err(StoreError::InvalidName(_))
+        ));
+
+        // Those that come with the application have no files.
+        for script in builtin::scripts() {
+            assert_eq!(store.load_script(script.id).unwrap(), script.source);
+            assert!(matches!(
+                store.delete_script(script.id),
+                Err(StoreError::InvalidName(_))
+            ));
+        }
+        assert!(matches!(
+            store.load_script("builtin/gone"),
+            Err(StoreError::NotFound(_))
         ));
     }
 

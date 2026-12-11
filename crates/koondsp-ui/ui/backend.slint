@@ -46,6 +46,34 @@ export struct Impulse {
     shortened: bool,
 }
 
+// Parameter of the script in use
+export struct ScriptParam {
+    label: string,
+    unit: string,
+    value: float,
+    minimum: float,
+    maximum: float,
+    step: float,
+    decimals: int,
+    // Names of the values from the minimum on, if there is only a choice between these
+    options: [string],
+}
+
+// Why the script in use does not play
+export enum ScriptProblem {
+    none,
+    missing,
+    syntax,
+    unknown-function,
+    arguments,
+    unsupported,
+    recursion,
+    too-large,
+    no-sample,
+    too-slow,
+    not-a-number,
+}
+
 export enum Notice {
     none,
     imported,
@@ -54,6 +82,7 @@ export enum Notice {
     no-filters-found,
     is-response,
     invalid-impulse,
+    invalid-script,
     invalid-curve,
     cannot-read,
     cannot-write,
@@ -66,7 +95,7 @@ export enum Notice {
     autostart-failed,
 }
 
-export enum Dialog { none, save-as, rename, delete, discard, delete-impulse }
+export enum Dialog { none, save-as, rename, delete, discard, delete-impulse, delete-script }
 
 // Input or output level in dBFS, left and right.
 export struct Level {
@@ -140,6 +169,87 @@ export global Backend {
     callback set-bass-freq(freq: float);
     callback set-bass-gain(gain: float);
     callback set-bass-q(q: float);
+
+    in property <bool> tube-enabled;
+    // Both in percent
+    in property <float> tube-drive;
+    in property <float> tube-warmth;
+    in property <float> tube-trim;
+    callback set-tube-enabled(enabled: bool);
+    callback set-tube-drive(drive: float);
+    callback set-tube-warmth(warmth: float);
+    callback set-tube-trim(gain: float);
+
+    in property <bool> compressor-enabled;
+    // Mean level, peaks
+    in property <int> compressor-detector;
+    in property <float> compressor-threshold;
+    in property <float> compressor-ratio: 1;
+    in property <float> compressor-attack: 1;
+    in property <float> compressor-release: 100;
+    in property <float> compressor-knee;
+    in property <float> compressor-makeup;
+    callback set-compressor-enabled(enabled: bool);
+    callback set-compressor-detector(index: int);
+    callback set-compressor-threshold(level: float);
+    callback set-compressor-ratio(ratio: float);
+    callback set-compressor-attack(time: float);
+    callback set-compressor-release(time: float);
+    callback set-compressor-knee(width: float);
+    callback set-compressor-makeup(gain: float);
+
+    in property <bool> reverb-enabled;
+    // Index of the preset, or -1 for other values
+    in property <int> reverb-preset;
+    // In seconds
+    in property <float> reverb-decay;
+    // Size, damping, spread and mix in percent
+    in property <float> reverb-size;
+    in property <float> reverb-pre-delay;
+    in property <float> reverb-damping;
+    in property <float> reverb-spread;
+    in property <float> reverb-low-cut: 20;
+    in property <float> reverb-high-cut: 20000;
+    in property <float> reverb-mix;
+    callback set-reverb-enabled(enabled: bool);
+    callback set-reverb-preset(index: int);
+    callback set-reverb-size(size: float);
+    callback set-reverb-pre-delay(time: float);
+    callback set-reverb-damping(damping: float);
+    callback set-reverb-spread(spread: float);
+    callback set-reverb-low-cut(freq: float);
+    callback set-reverb-high-cut(freq: float);
+    callback set-reverb-mix(mix: float);
+
+    in property <bool> ddc-enabled;
+    in property <string> ddc-name;
+    // 0 if no file is loaded
+    in property <int> ddc-filter-count;
+    callback set-ddc-enabled(enabled: bool);
+    callback import-ddc();
+    callback remove-ddc();
+
+    in property <bool> liveprog-enabled;
+    // The user's own scripts, followed by those that come with the application
+    in property <[string]> scripts;
+    in property <int> own-script-count;
+    // Index into `scripts`, or -1
+    in property <int> script: -1;
+    in property <string> script-name;
+    in property <string> script-description;
+    in property <[ScriptParam]> script-params;
+    // Whether any parameter differs from its default
+    in property <bool> script-is-changed;
+    in property <ScriptProblem> script-problem;
+    in property <string> script-problem-detail;
+    // 0 if it is not at a certain place
+    in property <int> script-problem-line;
+    callback set-liveprog-enabled(enabled: bool);
+    callback select-script(index: int);
+    callback import-script();
+    callback reload-script();
+    callback reset-script();
+    callback set-script-param(index: int, value: float);
 
     in property <bool> convolver-enabled;
     in property <[string]> impulses;

@@ -3,7 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{biquad::Filter, effects::Effects, response};
+use crate::{
+    biquad::{Coefficients, Filter},
+    effects::Effects,
+    response,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
@@ -33,6 +37,28 @@ impl Preset {
         let graphic = Some(&self.effects.graphic).filter(|g| g.enabled);
         let graphic = graphic.into_iter().flat_map(|g| g.filters());
         self.filters.iter().copied().chain(graphic).collect()
+    }
+
+    /// Everything that corrects the frequency response: both equalizers and the DDC filters, as
+    /// far as they are on.
+    #[must_use]
+    pub fn correction(&self, sample_rate: f64) -> Vec<Coefficients> {
+        let mut sections = response::coefficients(&self.equalizer_filters(), sample_rate);
+        if self.effects.ddc.enabled {
+            sections.extend(self.effects.ddc.coefficients(sample_rate));
+        }
+        sections
+    }
+
+    /// Preamp that offsets the highest boost of [`Self::correction`] exactly.
+    #[must_use]
+    pub fn auto_preamp_db(&self, sample_rate: f64) -> f64 {
+        if self.effects.ddc.enabled {
+            let sections = self.correction(sample_rate);
+            0.0 - response::sections_peak_gain_db(&sections, sample_rate).max(0.0)
+        } else {
+            response::auto_preamp_db(&self.equalizer_filters(), sample_rate)
+        }
     }
 
     /// True when every parameter is finite and inside its mathematical domain.

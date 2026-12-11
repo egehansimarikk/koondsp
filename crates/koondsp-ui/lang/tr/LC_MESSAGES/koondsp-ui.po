@@ -225,9 +225,6 @@ msgstr "En fazla {} bant eklenebilir"
 msgid "Dismiss"
 msgstr "Kapat"
 
-msgid "AutoEQ"
-msgstr "AutoEQ"
-
 msgid "Settings"
 msgstr "Ayarlar"
 
@@ -356,14 +353,8 @@ msgstr "DSP açık"
 msgid "Bypassed"
 msgstr "Devre dışı"
 
-msgid "Graphic"
-msgstr "Grafik"
-
 msgid "Graphic equalizer"
 msgstr "Grafik ekolayzer"
-
-msgid "Effects"
-msgstr "Efektler"
 
 msgid "Number of bands"
 msgstr "Bant sayısı"
@@ -485,9 +476,6 @@ msgstr "Pencereyi kapatmak onu yalnızca gizler. Ses her durumda işlenir."
 msgid "This desktop shows no tray icons, so closing the window quits. The sound is processed either way."
 msgstr "Bu masaüstü tepsi simgesi göstermiyor, bu yüzden pencereyi kapatmak uygulamadan çıkar. Ses her durumda işlenir."
 
-msgid "{} is a frequency response. Load it on the AutoEQ page."
-msgstr "{} bir frekans yanıtı. Onu AutoEQ sayfasında yükleyin."
-
 msgid "This impulse response cannot be used: {}"
 msgstr "Bu dürtü yanıtı kullanılamıyor: {}"
 
@@ -517,3 +505,238 @@ msgstr "Kopyasını profil olarak kaydet"
 
 msgid "Reset bands"
 msgstr "Bantları sıfırla"
+
+msgid "{} is a frequency response. Load it under AutoEQ."
+msgstr "{} bir frekans yanıtı. Onu AutoEQ altında yükleyin."
+
+msgid "This file is not a script."
+msgstr "Bu dosya bir betik değil."
+
+msgid "Overview"
+msgstr "Genel bakış"
+
+msgid "Parametric"
+msgstr "Parametrik"
+
+msgid "Parametric / AutoEQ"
+msgstr "Parametrik / AutoEQ"
+
+msgid "Parametric EQ"
+msgstr "Parametrik EQ"
+
+msgid "Graphic EQ"
+msgstr "Grafik EQ"
+
+msgid "Bass & Misc"
+msgstr "Bas ve diğer"
+
+msgid "Sound stage"
+msgstr "Ses sahnesi"
+
+msgid "Reverb"
+msgstr "Yankılanım"
+
+msgid "Open {}"
+msgstr "{} sayfasını aç"
+
+msgid "Limiter"
+msgstr "Sınırlayıcı"
+
+msgid "-0.1 dBFS, always on"
+msgstr "-0,1 dBFS, hep açık"
+
+msgid "Drive {} %"
+msgstr "Doygunluk %{}"
+
+msgid "{} %"
+msgstr "%{}"
+
+msgid "Tube warmth"
+msgstr "Lamba tınısı"
+
+msgid "Adds harmonics like a vacuum tube amplifier."
+msgstr "Lambalı bir amplifikatör gibi harmonikler ekler."
+
+msgid "Drive"
+msgstr "Doygunluk"
+
+msgid "Warmth"
+msgstr "Sıcaklık"
+
+msgid "Output"
+msgstr "Çıkış"
+
+msgid "Compressor"
+msgstr "Kompresör"
+
+msgid "Brings loud and quiet passages closer together."
+msgstr "Yüksek ve kısık bölümleri birbirine yaklaştırır."
+
+msgid "Measures"
+msgstr "Ölçüm"
+
+msgid "Mean level"
+msgstr "Ortalama seviye"
+
+msgid "Peaks"
+msgstr "Tepeler"
+
+msgid "Threshold"
+msgstr "Eşik"
+
+msgid "Ratio"
+msgstr "Oran"
+
+msgid "Knee"
+msgstr "Diz"
+
+msgid "Attack"
+msgstr "Atak"
+
+msgid "Release"
+msgstr "Bırakma"
+
+msgid "Makeup gain"
+msgstr "Telafi"
+
+msgid "Puts the sound into a room that exists only in the computer."
+msgstr "Sesi yalnızca bilgisayarda var olan bir odaya taşır."
+
+msgid "Small room"
+msgstr "Küçük oda"
+
+msgid "Studio booth"
+msgstr "Stüdyo kabini"
+
+msgid "Warm plate"
+msgstr "Sıcak plaka"
+
+msgid "Concert hall"
+msgstr "Konser salonu"
+
+msgid "Ambient space"
+msgstr "Ortam boşluğu"
+
+msgid "Decays in {} s"
+msgstr "Sönüm süresi {} sn"
+
+msgid "Room size"
+msgstr "Oda boyutu"
+
+msgid "Pre-delay"
+msgstr "Ön gecikme"
+
+msgid "Damping"
+msgstr "Tiz sönümü"
+
+msgid "Stereo spread"
+msgstr "Stereo yayılım"
+
+msgid "Low cut"
+msgstr "Alt kesim"
+
+msgid "High cut"
+msgstr "Üst kesim"
+
+msgid "Wet/dry mix"
+msgstr "Islak/kuru"
+
+msgid "Corrects a headphone with the filters of a .vdc file."
+msgstr "Bir .vdc dosyasındaki filtrelerle kulaklığı düzeltir."
+
+msgid "No file loaded"
+msgstr "Dosya yüklenmedi"
+
+msgid "Without a name"
+msgstr "Adsız"
+
+msgid "Remove correction"
+msgstr "Düzeltmeyi kaldır"
+
+msgid "For JamesDSP and ViPER4Android"
+msgstr "JamesDSP ve ViPER4Android dosyaları"
+
+msgid "Scripts"
+msgstr "Betikler"
+
+msgid "Import script…"
+msgstr "Betik içe aktar…"
+
+msgid "Delete script"
+msgstr "Betiği sil"
+
+msgid "Delete script?"
+msgstr "Betik silinsin mi?"
+
+msgid "My scripts"
+msgstr "Betiklerim"
+
+msgid "Included scripts"
+msgstr "Hazır betikler"
+
+msgid "Your scripts are in {}"
+msgstr "Betikleriniz şurada: {}"
+
+msgid "This script no longer exists."
+msgstr "Bu betik artık yok."
+
+msgid "Mistake near “{}”"
+msgstr "“{}” yakınında hata"
+
+msgid "There is no function “{}”"
+msgstr "“{}” adında bir işlev yok"
+
+msgid "Wrong number of arguments for “{}”"
+msgstr "“{}” için yanlış sayıda bağımsız değişken"
+
+msgid "“{}” is not supported"
+msgstr "“{}” desteklenmiyor"
+
+msgid "“{}” calls itself"
+msgstr "“{}” kendini çağırıyor"
+
+msgid "This script is too large."
+msgstr "Bu betik çok büyük."
+
+msgid "This script has no @sample section."
+msgstr "Bu betikte @sample bölümü yok."
+
+msgid "This script was stopped because it takes too long."
+msgstr "Bu betik çok uzun sürdüğü için durduruldu."
+
+msgid "This script was stopped because it yields no valid sound."
+msgstr "Bu betik geçerli ses üretmediği için durduruldu."
+
+msgid "Line {}: {}"
+msgstr "Satır {}: {}"
+
+msgid "No script selected"
+msgstr "Betik seçilmedi"
+
+msgid "Reload"
+msgstr "Yeniden yükle"
+
+msgid "Reset"
+msgstr "Sıfırla"
+
+msgid "Enable script"
+msgstr "Betiği etkinleştir"
+
+msgid "This script has no parameters."
+msgstr "Bu betiğin parametresi yok."
+
+msgid "Choose a script from the list, or import one for JamesDSP."
+msgstr "Listeden bir betik seçin veya JamesDSP için yazılmış birini içe aktarın."
+
+msgid "{n} filter"
+msgid_plural "{n} filters"
+msgstr[0] "{n} filtre"
+msgstr[1] "{n} filtre"
+
+msgid "{n} filter, converted to the sample rate in use"
+msgid_plural "{n} filters, converted to the sample rate in use"
+msgstr[0] "{n} filtre, kullanılan örnekleme hızına çevrilir"
+msgstr[1] "{n} filtre, kullanılan örnekleme hızına çevrilir"
+
+msgid "Bands"
+msgstr "Bantlar"

@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 koondsp-core.workspace = true
+koondsp-liveprog.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

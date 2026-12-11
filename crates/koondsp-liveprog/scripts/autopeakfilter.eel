@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+desc: Dynamic resonant peak filter
+author: The Kōon DSP contributors
+
+lowest:150<20,2000,1>Lowest frequency (Hz)
+highest:6000<500,16000,1>Highest frequency (Hz)
+sharpness:3<0.5,12,0.1>Sharpness (Q)
+gain:6<-18,18,0.1>Gain at the peak (dB)
+follow:60<5,500,1>Follow time (ms)
+threshold:-45<-80,0,1>Starts at level (dB)
+
+//@tr desc Dinamik rezonans tepe filtresi
+//@tr lowest En düşük frekans (Hz)
+//@tr highest En yüksek frekans (Hz)
+//@tr sharpness Keskinlik (Q)
+//@tr gain Tepedeki kazanç (dB)
+//@tr follow İzleme süresi (ms)
+//@tr threshold Başlama seviyesi (dB)
+
+// One filter splits the sound at the current frequency. If there is more above than below, the
+// frequency rises, and otherwise it falls. It thus finds the strongest part of the sound, where a
+// second filter then boosts or cuts. Below the threshold, the gain returns to 0 dB.
+
+@init
+BLOCK = 16;
+freq = 1000;
+fade = 1 - exp(-1 / (0.01 * srate));
+
+function peak_run(x) instance(z1 z2) local(v1 v2 v3) (
+  v3 = x - z2;
+  v1 = a1 * z1 + a2 * v3;
+  v2 = z2 + a2 * z1 + a3 * v3;
+  z1 = 2 * v1 - z1;
+  z2 = 2 * v2 - z2;
+  x + v1 * k * boost;
+);
+
+@slider
+pace = BLOCK / (follow * 0.001 * srate);
+
+@sample
+mono = (spl0 + spl1) * 0.5;
+
+// Splits the sound at the frequency
+v3 = mono - t2;
+v1 = s1 * t1 + s2 * v3;
+v2 = t2 + s2 * t1 + s3 * v3;
+t1 = 2 * v1 - t1;
+t2 = 2 * v2 - t2;
+v3 = mono - 1.4 * v1 - v2;
+above += (v3 * v3 - above) * fade;
+below += (v2 * v2 - below) * fade;
+power += (mono * mono - power) * fade;
+
+count <= 0 ? (
+  count = BLOCK;
+  level = 10 * log10(power + 1e-12);
+  level > threshold ? freq *= exp(pace * (above - below) / (above + below + 1e-12));
+  freq = min(max(freq, lowest), min(highest, srate * 0.45));
+  g = tan($pi * freq / srate);
+  s1 = 1 / (1 + g * (g + 1.4)); s2 = g * s1; s3 = g * s2;
+  k = 1 / sharpness;
+  a1 = 1 / (1 + g * (g + k)); a2 = g * a1; a3 = g * a2;
+  // The full gain is reached 12 dB above the threshold.
+  wanted = 10 ^ (gain * min(max((level - threshold) / 12, 0), 1) / 20) - 1;
+);
+count -= 1;
+boost += (wanted - boost) * fade;
+spl0 = peak_l.peak_run(spl0);
+spl1 = peak_r.peak_run(spl1);

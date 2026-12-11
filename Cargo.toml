@@ -14,6 +14,7 @@ repository = "https://github.com/egehansimarikk/koondsp"
 koondsp-core = { path = "crates/koondsp-core", version = "0.1.0" }
 koondsp-autoeq = { path = "crates/koondsp-autoeq", version = "0.1.0" }
 koondsp-ipc = { path = "crates/koondsp-ipc", version = "0.1.0" }
+koondsp-liveprog = { path = "crates/koondsp-liveprog", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
@@ -27,6 +28,8 @@ unsafe_code = "deny"
 [profile.dev.package.koondsp-core]
 opt-level = 2
 [profile.dev.package.koondsp-autoeq]
+opt-level = 2
+[profile.dev.package.koondsp-liveprog]
 opt-level = 2
 
 [profile.dev.package.realfft]

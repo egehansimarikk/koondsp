@@ -3,6 +3,7 @@
 
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -15,22 +16,29 @@ use std::{
 
 use koondsp_autoeq::{Alignment, Curve, Options, Target, aligned, deviation, solve};
 use koondsp_core::{
-    DEFAULT_SAMPLE_RATE, Effects, Filter, FilterKind, Preset, bass, crossfeed,
+    Coefficients, DEFAULT_SAMPLE_RATE, Effects, Filter, FilterKind, Preset, bass, compressor,
+    crossfeed, ddc,
+    effects::Liveprog,
     eqapo::{self, ParseError},
     factory,
     graphic::{Layout, MAX_GAIN_DB},
     import,
-    response::{POINTS_PER_OCTAVE, auto_preamp_db, chain_response_db, log_grid, standard_grid},
+    response::{
+        POINTS_PER_OCTAVE, auto_preamp_db, chain_response_db, log_grid, sections_response_db,
+        standard_grid,
+    },
+    reverb, tube,
 };
-use koondsp_ipc::{AudioStatus, ErrorKind, Request, State};
+use koondsp_ipc::{AudioStatus, ErrorKind, Request, ScriptMetadata, State};
+use koondsp_liveprog::{self as liveprog, builtin};
 use slint::{
     CloseRequestResponse, ComponentHandle, Global, Model as _, ModelRc, SharedString, VecModel,
     Weak,
 };
 
 use crate::{
-    AppWindow, Backend, Band, Device, Dialog, GraphicBand, Impulse, Notice, Readout, Theme, Tick,
-    TrayTexts,
+    AppWindow, Backend, Band, Device, Dialog, GraphicBand, Impulse, Notice, Readout, ScriptParam,
+    ScriptProblem, Theme, Tick, TrayTexts,
     autostart::Autostart,
     daemon::{Event, Link},
     graphic::{self, Drag, Mode},
@@ -141,22 +149,17 @@ impl Model {
         }
     }
 
-    /// Filters of both equalizers, as far as they are in use.
-    fn equalizer_filters(&self) -> Vec<Filter> {
-        self.with_preamp(0.0).equalizer_filters()
-    }
-
-    /// The same together with the bass boost at its full effect.
-    fn all_filters(&self) -> Vec<Filter> {
-        let mut filters = self.equalizer_filters();
+    /// All filters in use, including the bass boost at its full effect.
+    fn all_filters(&self) -> Vec<Coefficients> {
+        let mut filters = self.with_preamp(0.0).correction(FS);
         let bass = Some(self.effects.bass).filter(|b| b.enabled);
-        filters.extend(bass.map(|b| b.filter()));
+        filters.extend(bass.map(|b| b.filter().coefficients(FS)));
         filters
     }
 
     fn preamp(&self) -> f64 {
         if self.auto_preamp {
-            auto_preamp_db(&self.equalizer_filters(), FS)
+            self.with_preamp(0.0).auto_preamp_db(FS)
         } else {
             self.manual_preamp
         }
@@ -184,7 +187,7 @@ impl Model {
 
     /// Replaces everything.
     fn apply_preset(&mut self, preset: Preset) {
-        let expected = auto_preamp_db(&preset.equalizer_filters(), FS);
+        let expected = preset.auto_preamp_db(FS);
         self.apply_equalizer(preset.preamp_db, preset.filters);
         self.auto_preamp = (preset.preamp_db - expected).abs() < 0.02;
         self.effects = preset.effects;
@@ -298,6 +301,31 @@ impl Model {
         candidate
     }
 
+    /// Scripts as the interface lists them: the user's own, then the built-in ones by id.
+    fn scripts(&self) -> Vec<String> {
+        let included = builtin::scripts().iter().map(|s| s.id.to_owned());
+        self.daemon
+            .scripts
+            .iter()
+            .cloned()
+            .chain(included)
+            .collect()
+    }
+
+    /// What the daemon knows about the script in use. Right after another one was chosen, that is
+    /// nothing yet.
+    fn script(&self) -> Option<&koondsp_ipc::Script> {
+        let known = &self.daemon.preset.effects.liveprog.script;
+        self.daemon
+            .script
+            .as_ref()
+            .filter(|_| *known == self.effects.liveprog.script)
+    }
+
+    fn script_metadata(&self) -> Option<&ScriptMetadata> {
+        self.script()?.metadata.as_ref()
+    }
+
     fn active_device(&self) -> Option<&koondsp_ipc::Device> {
         self.daemon.devices.iter().find(|d| d.active)
     }
@@ -350,6 +378,7 @@ pub struct App {
     model: RefCell<Model>,
     bands: Rc<VecModel<Band>>,
     graphic_bands: Rc<VecModel<GraphicBand>>,
+    script_params: Rc<VecModel<ScriptParam>>,
     link: Option<Link>,
     tray: RefCell<Option<Tray>>,
     /// Whether the engine will end together with the interface.
@@ -375,6 +404,7 @@ impl App {
             model: RefCell::new(Model::new(settings)),
             bands: Rc::default(),
             graphic_bands: Rc::default(),
+            script_params: Rc::default(),
             link,
             tray: RefCell::default(),
             engine_is_child: RefCell::default(),
@@ -383,6 +413,7 @@ impl App {
         let backend = Backend::get(ui);
         backend.set_bands(ModelRc::from(app.bands.clone()));
         backend.set_graphic_bands(ModelRc::from(app.graphic_bands.clone()));
+        backend.set_script_params(ModelRc::from(app.script_params.clone()));
         backend.set_version(env!("CARGO_PKG_VERSION").into());
         let accents: Vec<_> = Accent::PRESETS.iter().map(|a| a.color()).collect();
         backend.set_accent_presets(accents.as_slice().into());
@@ -390,6 +421,9 @@ impl App {
         app.connect_equalizer(&backend);
         app.connect_graphic(&backend);
         app.connect_effects(&backend);
+        app.connect_dynamics(&backend);
+        app.connect_reverb(&backend);
+        app.connect_scripts(&backend);
         app.connect_profiles(&backend);
         app.connect_plot(&backend);
         app.connect_autoeq(&backend);
@@ -639,9 +673,8 @@ impl App {
         backend.on_import_preset(move || {
             let app = Rc::clone(&app);
             spawn(async move {
-                if let Some(path) =
-                    pick_file("AutoEQ, Equalizer APO", &["txt", "json", "csv"]).await
-                {
+                let formats = "AutoEQ, Equalizer APO, ViPER-DDC";
+                if let Some(path) = pick_file(formats, &["txt", "json", "csv", "vdc"]).await {
                     app.import_preset(&path).await;
                 }
             });
@@ -786,11 +819,142 @@ impl App {
 
     /// The daemon copies the file and turns the convolver on.
     fn import_impulse(&self, path: &Path) {
+        self.send_path(path, |path| Request::ImportImpulse { path });
+    }
+
+    /// The daemon copies the file and turns the script on.
+    fn import_script(&self, path: &Path) {
+        self.send_path(path, |path| Request::ImportScript { path });
+    }
+
+    fn send_path(&self, path: &Path, request: impl FnOnce(String) -> Request) {
         match path.to_str() {
-            Some(path) => self.send(Request::ImportImpulse { path: path.into() }),
+            Some(path) => self.send(request(path.to_owned())),
             // The protocol can only transport text.
             None => self.notify(Notice::CannotRead, &file_name(path), 0),
         }
+    }
+
+    /// Tube, compressor and DDC filters.
+    fn connect_dynamics(self: &Rc<Self>, backend: &Backend<'_>) {
+        backend.on_set_tube_enabled(self.edit(|m, on| m.effects.tube.enabled = on));
+        backend.on_set_tube_drive(self.edit(|m, v| m.effects.tube.drive = share(v)));
+        backend.on_set_tube_warmth(self.edit(|m, v| m.effects.tube.warmth = share(v)));
+        backend.on_set_tube_trim(
+            self.edit(|m, v| m.effects.tube.trim_db = limit(v, tube::TRIM_RANGE)),
+        );
+
+        backend.on_set_compressor_enabled(self.edit(|m, on| m.effects.compressor.enabled = on));
+        backend.on_set_compressor_detector(self.edit(|m, i: i32| {
+            if let Some(&detector) = entry(&compressor::Detector::ALL, i) {
+                m.effects.compressor.detector = detector;
+            }
+        }));
+        let set = |change: fn(&mut compressor::Settings, f32)| {
+            self.edit(move |m, v| change(&mut m.effects.compressor, v))
+        };
+        backend.on_set_compressor_threshold(set(|c, v| {
+            c.threshold_db = limit(v, compressor::THRESHOLD_RANGE);
+        }));
+        backend.on_set_compressor_ratio(set(|c, v| c.ratio = limit(v, compressor::RATIO_RANGE)));
+        backend.on_set_compressor_attack(set(|c, v| {
+            c.attack_ms = limit(v, compressor::ATTACK_RANGE);
+        }));
+        backend.on_set_compressor_release(set(|c, v| {
+            c.release_ms = limit(v, compressor::RELEASE_RANGE);
+        }));
+        backend.on_set_compressor_knee(set(|c, v| c.knee_db = limit(v, compressor::KNEE_RANGE)));
+        backend.on_set_compressor_makeup(set(|c, v| {
+            c.makeup_db = limit(v, compressor::MAKEUP_RANGE);
+        }));
+
+        backend.on_set_ddc_enabled(self.edit(|m, on| {
+            m.effects.ddc.enabled = on && !m.effects.ddc.is_empty();
+        }));
+        let remove = self.edit(|m, ()| m.effects.ddc = ddc::Settings::default());
+        backend.on_remove_ddc(move || remove(()));
+        let app = Rc::clone(self);
+        backend.on_import_ddc(move || {
+            let app = Rc::clone(&app);
+            spawn(async move {
+                if let Some(path) = pick_file("ViPER-DDC", &["vdc"]).await {
+                    app.import_preset(&path).await;
+                }
+            });
+        });
+    }
+
+    fn connect_reverb(self: &Rc<Self>, backend: &Backend<'_>) {
+        backend.on_set_reverb_enabled(self.edit(|m, on| m.effects.reverb.enabled = on));
+        backend.on_set_reverb_preset(self.edit(|m, i: i32| {
+            if let Some(preset) = entry(&reverb::Settings::PRESETS, i) {
+                // Choosing one means wanting to hear it.
+                m.effects.reverb = reverb::Settings {
+                    enabled: true,
+                    ..*preset
+                };
+            }
+        }));
+        let set = |change: fn(&mut reverb::Settings, f32)| {
+            self.edit(move |m, v| change(&mut m.effects.reverb, v))
+        };
+        backend.on_set_reverb_size(set(|r, v| r.size = share(v)));
+        backend.on_set_reverb_pre_delay(set(|r, v| {
+            r.pre_delay_ms = limit(v, reverb::PRE_DELAY_RANGE);
+        }));
+        backend.on_set_reverb_damping(set(|r, v| r.damping = share(v)));
+        backend.on_set_reverb_spread(set(|r, v| r.spread = share(v)));
+        backend.on_set_reverb_low_cut(set(|r, v| r.low_cut = limit(v, reverb::LOW_CUT_RANGE)));
+        backend.on_set_reverb_high_cut(set(|r, v| r.high_cut = limit(v, reverb::HIGH_CUT_RANGE)));
+        backend.on_set_reverb_mix(set(|r, v| r.mix = share(v)));
+    }
+
+    fn connect_scripts(self: &Rc<Self>, backend: &Backend<'_>) {
+        backend.on_set_liveprog_enabled(self.edit(|m, on| {
+            m.effects.liveprog.enabled = on && m.effects.liveprog.script.is_some();
+        }));
+        backend.on_select_script(self.edit(|m, i: i32| {
+            if let Some(script) = entry(&m.scripts(), i)
+                && m.effects.liveprog.script.as_ref() != Some(script)
+            {
+                // Choosing one means wanting to hear it.
+                m.effects.liveprog = Liveprog {
+                    enabled: true,
+                    script: Some(script.clone()),
+                    values: BTreeMap::new(),
+                };
+            }
+        }));
+        let reset = self.edit(|m, ()| m.effects.liveprog.values.clear());
+        backend.on_reset_script(move || reset(()));
+        let set = self.edit(|m, (i, value): (i32, f32)| {
+            let param = m
+                .script_metadata()
+                .and_then(|d| entry(&d.params, i))
+                .cloned();
+            if let Some(param) = param {
+                let value = param.limit(shortest(value));
+                let values = &mut m.effects.liveprog.values;
+                if value == param.default {
+                    values.remove(&param.name);
+                } else {
+                    values.insert(param.name, value);
+                }
+            }
+        });
+        backend.on_set_script_param(move |i, value| set((i, value)));
+
+        let app = Rc::clone(self);
+        backend.on_reload_script(move || app.send(Request::ReloadScript));
+        let app = Rc::clone(self);
+        backend.on_import_script(move || {
+            let app = Rc::clone(&app);
+            spawn(async move {
+                if let Some(path) = pick_file("EEL", &["eel"]).await {
+                    app.import_script(&path);
+                }
+            });
+        });
     }
 
     fn connect_profiles(self: &Rc<Self>, backend: &Backend<'_>) {
@@ -884,6 +1048,12 @@ impl App {
                 let name = self.model.borrow().effects.convolver.impulse.clone();
                 if let Some(name) = name {
                     self.send(Request::DeleteImpulse { name });
+                }
+            }
+            (Dialog::DeleteScript, _) => {
+                let name = self.model.borrow().effects.liveprog.script.clone();
+                if let Some(name) = name {
+                    self.send(Request::DeleteScript { name });
                 }
             }
             (Dialog::Discard, _) => {
@@ -1148,8 +1318,21 @@ impl App {
         let Preset {
             preamp_db,
             mut filters,
-            ..
+            effects,
         } = import.preset;
+        if !effects.ddc.is_empty() {
+            // The filters of these files have their own place, next to the bands.
+            let title = path.file_stem().unwrap_or_default().to_string_lossy();
+            self.model.borrow_mut().effects.ddc = ddc::Settings {
+                name: title.into_owned(),
+                ..effects.ddc
+            };
+            self.commit();
+            return match import.warnings.len() {
+                0 => self.notify(Notice::Imported, &name, 0),
+                skipped => self.notify(Notice::ImportedPartially, &name, skipped),
+            };
+        }
         let excess = filters.len().saturating_sub(MAX_BANDS);
         filters.truncate(MAX_BANDS);
         self.model.borrow_mut().apply_equalizer(preamp_db, filters);
@@ -1283,6 +1466,7 @@ impl App {
                     ErrorKind::NameTaken => Notice::NameTaken,
                     ErrorKind::NotFound => Notice::ProfileMissing,
                     ErrorKind::InvalidImpulse => Notice::InvalidImpulse,
+                    ErrorKind::InvalidScript => Notice::InvalidScript,
                     ErrorKind::Other => Notice::ServiceError,
                 };
                 self.notify(notice, &message, 0);
@@ -1315,6 +1499,9 @@ impl App {
         let profiles_changed = m.daemon.profiles != state.profiles;
         let devices_changed = profiles_changed || m.daemon.devices != state.devices;
         let impulses_changed = m.daemon.impulses != state.impulses;
+        let scripts_changed = m.daemon.scripts != state.scripts;
+        let script_changed = m.daemon.script != state.script
+            || m.daemon.preset.effects.liveprog != state.preset.effects.liveprog;
         m.daemon = state;
         let state = &m.daemon;
         if profiles_changed {
@@ -1342,6 +1529,9 @@ impl App {
             let names: Vec<SharedString> = state.impulses.iter().map(Into::into).collect();
             backend.set_impulses(names.as_slice().into());
         }
+        if scripts_changed {
+            show_script_names(backend, m);
+        }
         let impulse = state.impulse.as_ref().map(|i| Impulse {
             channels: i.channels as i32,
             sample_rate: i.sample_rate as f32 / 1000.0,
@@ -1356,7 +1546,7 @@ impl App {
         backend.set_active_device(active.map(|d| d.label.as_str()).unwrap_or_default().into());
         backend.set_active_device_assigned(active.is_some_and(|d| d.profile.is_some()));
 
-        let mut needs_refresh = impulses_changed;
+        let mut needs_refresh = impulses_changed || scripts_changed || script_changed;
         if adopt_sound {
             needs_refresh |= m.enabled != m.daemon.enabled;
             m.enabled = m.daemon.enabled;
@@ -1413,6 +1603,8 @@ impl App {
             let m = self.model.borrow();
             show_profile_names(&backend, &m);
             show_current_profile(&backend, &m);
+            show_script_names(&backend, &m);
+            self.refresh_script(&backend, &m);
         }
         self.refresh_tray();
     }
@@ -1440,7 +1632,7 @@ impl App {
         let mut guard = self.model.borrow_mut();
         let m = &mut *guard;
 
-        m.eq = chain_response_db(&m.all_filters(), &m.grid, FS);
+        m.eq = sections_response_db(&m.all_filters(), &m.grid, FS);
         let predicted = m.predicted();
         // A range that changes under the pointer would make the dragged node run away.
         if !m.dragging {
@@ -1512,6 +1704,7 @@ impl App {
 
         self.refresh_graphic(&backend, m);
         refresh_effects(&backend, m);
+        self.refresh_script(&backend, m);
 
         drop(guard);
         self.refresh_readout();
@@ -1542,6 +1735,60 @@ impl App {
         backend.set_graphic_enabled(graphic.enabled);
         backend.set_graphic_layout(index_of(&Layout::ALL, &graphic.layout));
         backend.set_graphic_mode(index_of(&Mode::ALL, &m.graphic_mode));
+    }
+
+    fn refresh_script(&self, backend: &Backend<'_>, m: &Model) {
+        let settings = &m.effects.liveprog;
+        let script = settings.script.as_deref();
+        let index = script.and_then(|id| m.scripts().iter().position(|s| s == id));
+        backend.set_liveprog_enabled(settings.enabled);
+        backend.set_script(index.map_or(-1, |i| i as i32));
+        backend.set_script_name(script.map(script_name).unwrap_or_default());
+        backend.set_script_is_changed(!settings.values.is_empty());
+
+        let error = m.script().and_then(|s| s.error.as_ref());
+        backend.set_script_problem(error.map_or(ScriptProblem::None, |e| match e.kind {
+            liveprog::ErrorKind::Missing => ScriptProblem::Missing,
+            liveprog::ErrorKind::Syntax => ScriptProblem::Syntax,
+            liveprog::ErrorKind::UnknownFunction => ScriptProblem::UnknownFunction,
+            liveprog::ErrorKind::Arguments => ScriptProblem::Arguments,
+            liveprog::ErrorKind::Unsupported => ScriptProblem::Unsupported,
+            liveprog::ErrorKind::Recursion => ScriptProblem::Recursion,
+            liveprog::ErrorKind::TooLarge => ScriptProblem::TooLarge,
+            liveprog::ErrorKind::NoSample => ScriptProblem::NoSample,
+            liveprog::ErrorKind::TooSlow => ScriptProblem::TooSlow,
+            liveprog::ErrorKind::NotANumber => ScriptProblem::NotANumber,
+        }));
+        let line = error.and_then(|e| e.line).unwrap_or(0);
+        backend.set_script_problem_line(i32::try_from(line).unwrap_or(0));
+        let detail = error.map(|e| e.detail.as_str()).unwrap_or_default();
+        backend.set_script_problem_detail(detail.into());
+
+        let language = m.settings.language.code();
+        let metadata = m.script_metadata();
+        let description = metadata.map(|d| d.description.get(language));
+        backend.set_script_description(description.unwrap_or_default().into());
+        let params = metadata.map(|d| d.params.as_slice()).unwrap_or_default();
+        let rows = params.iter().enumerate().map(|(i, param)| {
+            let value = settings.values.get(&param.name).copied();
+            let value = value.unwrap_or(param.default);
+            let (label, unit) = split_unit(param.label.get(language));
+            let options: Vec<SharedString> = param.options.iter().map(Into::into).collect();
+            // A new list for the same options would close the menu they are shown in.
+            let shown = self.script_params.row_data(i).map(|row| row.options);
+            let shown = shown.filter(|shown| shown.iter().eq(options.iter().cloned()));
+            ScriptParam {
+                label: label.into(),
+                unit: unit.into(),
+                value: value as f32,
+                minimum: param.min as f32,
+                maximum: param.max as f32,
+                step: param.step as f32,
+                decimals: decimals(param.step),
+                options: shown.unwrap_or_else(|| options.as_slice().into()),
+            }
+        });
+        update_rows(&self.script_params, rows.collect());
     }
 
     fn refresh_readout(&self) {
@@ -1583,20 +1830,62 @@ fn show_current_profile(backend: &Backend<'_>, m: &Model) {
     backend.set_suggested_profile_name(m.suggested_name().into());
 }
 
+fn show_script_names(backend: &Backend<'_>, m: &Model) {
+    let names: Vec<SharedString> = m.scripts().iter().map(|s| script_name(s)).collect();
+    backend.set_scripts(names.as_slice().into());
+    backend.set_own_script_count(m.daemon.scripts.len() as i32);
+}
+
+/// File name of a script, given its name in the collection or the id of a built-in one.
+fn script_name(script: &str) -> SharedString {
+    let name = match builtin::find(script) {
+        Some(included) => included.name(),
+        None => script,
+    };
+    slint::format!("{name}.eel")
+}
+
+/// Takes the unit off a text such as "Cutoff (Hz)".
+fn split_unit(label: &str) -> (&str, &str) {
+    const UNITS: [&str; 10] = [
+        "%", "dB", "Hz", "kHz", "ms", "s", "sn", "°", "oct", "samples",
+    ];
+    label
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once('('))
+        .filter(|(_, unit)| UNITS.contains(unit))
+        .map_or((label, ""), |(name, unit)| (name.trim_end(), unit))
+}
+
+/// Digits after the decimal point that are necessary to show every step.
+fn decimals(step: f64) -> i32 {
+    let is_whole = |digits: &i32| {
+        let scaled = step * 10f64.powi(*digits);
+        (scaled - scaled.round()).abs() < 1e-6
+    };
+    (0..4).find(is_whole).unwrap_or(4)
+}
+
 fn refresh_effects(backend: &Backend<'_>, m: &Model) {
     let Effects {
+        graphic: _,
+        ddc,
         bass,
+        tube,
         convolver,
         stereo,
         crossfeed,
-        ..
+        reverb,
+        liveprog: _,
+        compressor,
     } = &m.effects;
+    let percent = |share: f64| (share * 100.0) as f32;
     backend.set_bass_enabled(bass.enabled);
     backend.set_bass_freq(bass.freq as f32);
     backend.set_bass_gain(bass.gain_db as f32);
     backend.set_bass_q(bass.q as f32);
     backend.set_stereo_enabled(stereo.enabled);
-    backend.set_stereo_width((stereo.width * 100.0) as f32);
+    backend.set_stereo_width(percent(stereo.width));
     backend.set_crossfeed_enabled(crossfeed.enabled);
     backend.set_crossfeed_freq(crossfeed.freq as f32);
     backend.set_crossfeed_feed(crossfeed.feed_db as f32);
@@ -1604,6 +1893,37 @@ fn refresh_effects(backend: &Backend<'_>, m: &Model) {
         .iter()
         .position(|p| (p.freq, p.feed_db) == (crossfeed.freq, crossfeed.feed_db));
     backend.set_crossfeed_preset(preset.map_or(-1, |i| i as i32));
+    backend.set_tube_enabled(tube.enabled);
+    backend.set_tube_drive(percent(tube.drive));
+    backend.set_tube_warmth(percent(tube.warmth));
+    backend.set_tube_trim(tube.trim_db as f32);
+    backend.set_compressor_enabled(compressor.enabled);
+    let detector = index_of(&compressor::Detector::ALL, &compressor.detector);
+    backend.set_compressor_detector(detector);
+    backend.set_compressor_threshold(compressor.threshold_db as f32);
+    backend.set_compressor_ratio(compressor.ratio as f32);
+    backend.set_compressor_attack(compressor.attack_ms as f32);
+    backend.set_compressor_release(compressor.release_ms as f32);
+    backend.set_compressor_knee(compressor.knee_db as f32);
+    backend.set_compressor_makeup(compressor.makeup_db as f32);
+    backend.set_reverb_enabled(reverb.enabled);
+    let preset = reverb::Settings::PRESETS.iter().position(|p| {
+        let enabled = reverb.enabled;
+        reverb::Settings { enabled, ..*p } == *reverb
+    });
+    backend.set_reverb_preset(preset.map_or(-1, |i| i as i32));
+    backend.set_reverb_decay(reverb.decay_seconds() as f32);
+    backend.set_reverb_size(percent(reverb.size));
+    backend.set_reverb_pre_delay(reverb.pre_delay_ms as f32);
+    backend.set_reverb_damping(percent(reverb.damping));
+    backend.set_reverb_spread(percent(reverb.spread));
+    backend.set_reverb_low_cut(reverb.low_cut as f32);
+    backend.set_reverb_high_cut(reverb.high_cut as f32);
+    backend.set_reverb_mix(percent(reverb.mix));
+    backend.set_ddc_enabled(ddc.enabled);
+    backend.set_ddc_name(ddc.name.as_str().into());
+    let filters = ddc.sections_48000.len().max(ddc.sections_44100.len());
+    backend.set_ddc_filter_count(filters as i32);
     backend.set_convolver_enabled(convolver.enabled);
     backend.set_convolver_gain(convolver.gain_db as f32);
     let name = convolver.impulse.as_ref();
@@ -1655,6 +1975,16 @@ fn limit(value: f32, (min, max): (f64, f64)) -> f64 {
     } else {
         value.clamp(min, max)
     }
+}
+
+/// Converts percent to a share.
+fn share(percent: f32) -> f64 {
+    limit(percent, (0.0, 100.0)) / 100.0
+}
+
+/// The shortest number that is the same one in `f32`, which is what the user has chosen.
+fn shortest(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::NAN)
 }
 
 /// Looks up an index that came from the interface, where -1 stands for nothing.
@@ -1763,6 +2093,7 @@ mod tests {
 
     fn check_typing(language: Language, label: &str, fraction: &str) {
         let (ui, app) = start(language);
+        ui.set_page(1);
         Backend::get(&ui).invoke_select_band(5);
         for (text, expected) in [(fraction, -3.5), ("4", 4.0), ("abc", 4.0), ("99", 24.0)] {
             enter(&ui, label, text);
@@ -1945,6 +2276,7 @@ mod tests {
                 model: RefCell::new(Model::new(app.model.borrow().settings.clone())),
                 bands: Rc::default(),
                 graphic_bands: Rc::default(),
+                script_params: Rc::default(),
                 link: Some(link),
                 tray: RefCell::default(),
                 engine_is_child: RefCell::default(),
@@ -1952,7 +2284,11 @@ mod tests {
             let backend = Backend::get(&ui);
             app.connect_equalizer(&backend);
             app.connect_graphic(&backend);
+            backend.set_script_params(ModelRc::from(app.script_params.clone()));
             app.connect_effects(&backend);
+            app.connect_dynamics(&backend);
+            app.connect_reverb(&backend);
+            app.connect_scripts(&backend);
             app.connect_profiles(&backend);
             let device = |id: &str, active, profile: Option<&str>| koondsp_ipc::Device {
                 id: id.into(),
@@ -1973,6 +2309,8 @@ mod tests {
                 devices: vec![device("jack", true, None), device("buds", false, Some("A"))],
                 impulses: vec!["Hall".into(), "Room".into()],
                 impulse: None,
+                scripts: vec!["Echo".into()],
+                script: None,
             };
             let mut this = Self {
                 ui,
@@ -2272,6 +2610,186 @@ mod tests {
             path: "/tmp/a.wav".into(),
         };
         assert_eq!(t.request(), import);
+    }
+
+    #[test]
+    fn tube_compressor_and_reverb_are_edited_and_sent() {
+        let t = Connected::new();
+        let backend = t.backend();
+        let sent = || match t.request() {
+            Request::SetPreset { preset } => preset.effects,
+            other => panic!("{other:?}"),
+        };
+        backend.invoke_set_tube_enabled(true);
+        assert!(sent().tube.enabled);
+        backend.invoke_set_tube_drive(42.0);
+        assert_eq!(sent().tube.drive, 0.42);
+        assert_eq!(backend.get_tube_drive(), 42.0);
+        backend.invoke_set_tube_warmth(200.0);
+        assert_eq!(sent().tube.warmth, 1.0);
+        backend.invoke_set_tube_trim(-99.0);
+        assert_eq!(sent().tube.trim_db, -12.0);
+
+        backend.invoke_set_compressor_enabled(true);
+        assert!(sent().compressor.enabled);
+        backend.invoke_set_compressor_detector(1);
+        assert_eq!(sent().compressor.detector, compressor::Detector::Peak);
+        backend.invoke_set_compressor_threshold(-30.5);
+        assert_eq!(sent().compressor.threshold_db, -30.5);
+        backend.invoke_set_compressor_ratio(99.0);
+        assert_eq!(sent().compressor.ratio, 20.0);
+        backend.invoke_set_compressor_attack(0.1);
+        assert_eq!(sent().compressor.attack_ms, 0.1);
+        backend.invoke_set_compressor_release(0.0);
+        assert_eq!(sent().compressor.release_ms, 5.0);
+        backend.invoke_set_compressor_knee(3.0);
+        assert_eq!(sent().compressor.knee_db, 3.0);
+        backend.invoke_set_compressor_makeup(2.5);
+        assert_eq!(sent().compressor.makeup_db, 2.5);
+
+        backend.invoke_set_reverb_preset(3);
+        let hall = sent().reverb;
+        assert!(hall.enabled && hall.mix == reverb::Settings::PRESETS[3].mix);
+        assert_eq!(backend.get_reverb_preset(), 3);
+        assert!(backend.get_reverb_decay() > 2.0);
+        backend.invoke_set_reverb_mix(50.0);
+        assert_eq!(sent().reverb.mix, 0.5);
+        assert_eq!(backend.get_reverb_preset(), -1);
+        backend.invoke_set_reverb_high_cut(99.0);
+        assert_eq!(sent().reverb.high_cut, 1000.0);
+    }
+
+    #[test]
+    fn scripts_get_a_slider_for_every_parameter() {
+        let mut t = Connected::new();
+        let sent = |t: &Connected| match t.request() {
+            Request::SetPreset { preset } => preset,
+            other => panic!("{other:?}"),
+        };
+        let backend = t.backend();
+        assert_eq!(backend.get_scripts().row_count(), 7);
+        assert_eq!(backend.get_scripts().row_data(0).unwrap(), "Echo.eel");
+        assert_eq!(backend.get_scripts().row_data(5).unwrap(), "stereowide.eel");
+        backend.invoke_select_script(5);
+        let preset = sent(&t);
+        assert!(preset.effects.liveprog.enabled);
+        let id = preset.effects.liveprog.script.clone().unwrap();
+        assert_eq!(id, "builtin/stereowide");
+        assert_eq!(backend.get_script(), 5);
+        // The engine has to look at it first.
+        assert_eq!(backend.get_script_params().row_count(), 0);
+
+        let source = builtin::find(&id).unwrap().source;
+        let program = liveprog::Program::compile(source).unwrap();
+        t.state.preset = preset;
+        t.state.script = Some(koondsp_ipc::Script {
+            metadata: Some(program.metadata().clone()),
+            error: None,
+        });
+        t.report(1);
+        let backend = t.backend();
+        let param = |i| backend.get_script_params().row_data(i).unwrap();
+        assert_eq!(backend.get_script_params().row_count(), 4);
+        assert_eq!(
+            (param(0).label.as_str(), param(0).unit.as_str()),
+            ("Width", "%")
+        );
+        assert_eq!((param(0).value, param(0).decimals), (140.0, 0));
+        assert_eq!(param(3).decimals, 1);
+        t.ui.set_page(7);
+        // What lies outside of the window cannot be found.
+        t.ui.window()
+            .set_size(slint::LogicalSize::new(1180.0, 800.0));
+        enter(&t.ui, "Output", "-1.1");
+        let values = sent(&t).effects.liveprog.values;
+        assert_eq!(values, BTreeMap::from([("trim".to_owned(), -1.1)]));
+        backend.invoke_set_script_param(0, 999.0);
+        assert_eq!(sent(&t).effects.liveprog.values["width"], 300.0);
+        assert!(backend.get_script_is_changed());
+        // Defaults are not stored.
+        backend.invoke_set_script_param(0, 140.0);
+        assert_eq!(sent(&t).effects.liveprog.values.len(), 1);
+        backend.invoke_reset_script();
+        assert!(sent(&t).effects.liveprog.values.is_empty());
+        assert!(!backend.get_script_is_changed() && param(3).value == 0.0);
+        backend.invoke_reload_script();
+        assert_eq!(t.request(), Request::ReloadScript);
+
+        // A script of the user that has a mistake
+        backend.invoke_select_script(0);
+        t.state.preset = sent(&t);
+        t.state.script = Some(koondsp_ipc::Script {
+            metadata: None,
+            error: Some(liveprog::Program::compile("@sample\nfoo();").unwrap_err()),
+        });
+        let handled = t.state.revision + 100;
+        t.report(handled);
+        let backend = t.backend();
+        assert_eq!(backend.get_script_problem(), ScriptProblem::UnknownFunction);
+        assert_eq!(backend.get_script_problem_line(), 2);
+        assert_eq!(backend.get_script_problem_detail(), "foo");
+        assert_eq!(backend.get_script_params().row_count(), 0);
+        backend.set_dialog(Dialog::DeleteScript);
+        backend.invoke_confirm_dialog("".into());
+        let name = "Echo".into();
+        assert_eq!(t.request(), Request::DeleteScript { name });
+        t.app.import_script(Path::new("/tmp/a.eel"));
+        let path = "/tmp/a.eel".into();
+        assert_eq!(t.request(), Request::ImportScript { path });
+    }
+
+    #[test]
+    fn ddc_files_are_imported_next_to_the_bands() {
+        let (ui, app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("DT 770.vdc");
+        // +6 dB at all frequencies
+        fs::write(&path, "SR_44100:2,0,0,0,0\nSR_48000:2,0,0,0,0\n").unwrap();
+        pollster::block_on(app.import_preset(&path));
+        assert_eq!(backend.get_notice(), Notice::Imported);
+        assert!(backend.get_ddc_enabled());
+        assert_eq!(backend.get_ddc_name(), "DT 770");
+        assert_eq!(backend.get_ddc_filter_count(), 1);
+        assert_eq!(app.model.borrow().filters, flat_bands());
+        // The automatic preamp and the graph take it into account.
+        assert!((backend.get_preamp() + 6.02).abs() < 0.01);
+        assert!((app.model.borrow().eq[100] - 6.02).abs() < 0.01);
+
+        backend.invoke_set_ddc_enabled(false);
+        assert_eq!(backend.get_preamp(), 0.0);
+        backend.invoke_remove_ddc();
+        assert_eq!(backend.get_ddc_filter_count(), 0);
+        backend.invoke_set_ddc_enabled(true);
+        assert!(!backend.get_ddc_enabled(), "there is nothing to turn on");
+    }
+
+    #[test]
+    fn labels_are_divided_into_name_and_unit() {
+        assert_eq!(split_unit("Cutoff (Hz)"), ("Cutoff", "Hz"));
+        assert_eq!(split_unit("Sharpness (Q)"), ("Sharpness (Q)", ""));
+        assert_eq!(split_unit("Width"), ("Width", ""));
+        let steps = [1.0, 0.5, 0.01, 10.0, 0.001].map(decimals);
+        assert_eq!(steps, [0, 1, 2, 0, 3]);
+    }
+
+    #[test]
+    fn the_overview_leads_to_every_effect_and_switches_it() {
+        use i_slint_backend_testing::AccessibleRole::{Button, Switch};
+        let (ui, app) = start(Language::English);
+        ui.window().set_size(slint::LogicalSize::new(1180.0, 800.0));
+        let find = |label: &str| {
+            ElementHandle::find_by_accessible_label(&ui, label)
+                .find(|e| matches!(e.accessible_role(), Some(Button | Switch)))
+                .unwrap_or_else(|| panic!("no element {label}"))
+        };
+        find("Open Reverb").invoke_accessible_default_action();
+        assert_eq!(ui.get_page(), 5);
+        ui.set_page(0);
+        find("Compressor").invoke_accessible_default_action();
+        assert!(app.model.borrow().effects.compressor.enabled);
+        find("Open Liveprog").invoke_accessible_default_action();
+        assert_eq!(ui.get_page(), 7);
     }
 
     #[test]

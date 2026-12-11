@@ -94,6 +94,7 @@ fn error_response(error: &StoreError) -> Response {
             StoreError::NameTaken(_) => ErrorKind::NameTaken,
             StoreError::NotFound(_) => ErrorKind::NotFound,
             StoreError::Impulse(_) => ErrorKind::InvalidImpulse,
+            StoreError::NoScript => ErrorKind::InvalidScript,
             _ => ErrorKind::Other,
         },
         message: error.to_string(),

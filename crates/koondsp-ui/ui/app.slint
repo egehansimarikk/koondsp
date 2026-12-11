@@ -2,13 +2,15 @@
 
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme, Scheme } from "theme.slint";
-import { Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, TrayTexts } from "backend.slint";
+import { Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts } from "backend.slint";
 import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, Meter, NavItem, Segmented, SliderRow, Switch } from "widgets.slint";
 import { ResponsePlot } from "plot.slint";
 import { GraphicPage } from "graphic.slint";
-import { EffectsPage } from "effects.slint";
+import { BassPage, ConvolverPage, ReverbPage, StagePage } from "effects.slint";
+import { LiveprogPage } from "liveprog.slint";
+import { OverviewPage } from "overview.slint";
 
-export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, TrayTexts }
+export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts }
 
 // Factory presets, each one click away. Scrolls sideways if there is not enough room.
 component PresetStrip inherits HorizontalLayout {
@@ -202,6 +204,7 @@ component DialogLayer inherits Rectangle {
                         : Backend.dialog == Dialog.rename ? @tr("Rename profile")
                         : Backend.dialog == Dialog.delete ? @tr("Delete profile?")
                         : Backend.dialog == Dialog.delete-impulse ? @tr("Delete impulse response?")
+                        : Backend.dialog == Dialog.delete-script ? @tr("Delete script?")
                         : @tr("Discard changes?");
                     font-size: Theme.headline;
                 }
@@ -210,6 +213,8 @@ component DialogLayer inherits Rectangle {
                         ? @tr("“{}” is removed for good, also from the devices that use it.", Backend.profile-name)
                         : Backend.dialog == Dialog.delete-impulse
                         ? @tr("“{}” is removed for good. Profiles that use it will play without it.", Backend.impulse-name)
+                        : Backend.dialog == Dialog.delete-script
+                        ? @tr("“{}” is removed for good. Profiles that use it will play without it.", Backend.script-name)
                         : @tr("The current settings are not saved in a profile and would be lost.");
                     color: Theme.scheme.on-surface-variant;
                     wrap: word-wrap;
@@ -255,7 +260,7 @@ component DialogLayer inherits Rectangle {
                         clicked => { Backend.dialog = Dialog.none; }
                     }
                     Button {
-                        text: Backend.dialog == Dialog.delete || Backend.dialog == Dialog.delete-impulse ? @tr("Delete")
+                        text: Backend.dialog == Dialog.delete || Backend.dialog == Dialog.delete-impulse || Backend.dialog == Dialog.delete-script ? @tr("Delete")
                             : Backend.dialog == Dialog.discard ? @tr("Discard")
                             : Backend.dialog == Dialog.rename ? @tr("Rename")
                             : root.taken ? @tr("Replace")
@@ -511,7 +516,7 @@ component AutoEqPanel inherits HorizontalLayout {
             alignment: start;
             SliderRow {
                 label: @tr("Filters");
-                label-width: 110px;
+                label-width: 100px;
                 value: Backend.band-count;
                 minimum: 5;
                 maximum: 12;
@@ -521,7 +526,7 @@ component AutoEqPanel inherits HorizontalLayout {
             }
             SliderRow {
                 label: @tr("Maximum boost");
-                label-width: 110px;
+                label-width: 100px;
                 unit: "dB";
                 value: Backend.max-gain;
                 minimum: 0;
@@ -531,7 +536,7 @@ component AutoEqPanel inherits HorizontalLayout {
             }
             SliderRow {
                 label: @tr("Lowest Q");
-                label-width: 110px;
+                label-width: 100px;
                 value: Backend.min-q;
                 minimum: 0.3;
                 maximum: 10;
@@ -541,7 +546,7 @@ component AutoEqPanel inherits HorizontalLayout {
             }
             SliderRow {
                 label: @tr("Highest Q");
-                label-width: 110px;
+                label-width: 100px;
                 value: Backend.max-q;
                 minimum: 0.3;
                 maximum: 10;
@@ -902,8 +907,9 @@ component Snackbar inherits Rectangle {
         : Backend.notice == Notice.imported-partially ? @tr("Imported {}. {n} line was skipped." | "Imported {}. {n} lines were skipped." % Backend.notice-count, Backend.notice-detail)
         : Backend.notice == Notice.exported ? @tr("Saved {}", Backend.notice-detail)
         : Backend.notice == Notice.no-filters-found ? @tr("{} contains no equalizer settings", Backend.notice-detail)
-        : Backend.notice == Notice.is-response ? @tr("{} is a frequency response. Load it on the AutoEQ page.", Backend.notice-detail)
+        : Backend.notice == Notice.is-response ? @tr("{} is a frequency response. Load it under AutoEQ.", Backend.notice-detail)
         : Backend.notice == Notice.invalid-impulse ? @tr("This impulse response cannot be used: {}", Backend.notice-detail)
+        : Backend.notice == Notice.invalid-script ? @tr("This file is not a script.")
         : Backend.notice == Notice.invalid-curve ? @tr("{} is not a usable frequency response", Backend.notice-detail)
         : Backend.notice == Notice.cannot-read ? @tr("Cannot read {}", Backend.notice-detail)
         : Backend.notice == Notice.cannot-write ? @tr("Cannot save {}", Backend.notice-detail)
@@ -947,7 +953,10 @@ component Snackbar inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
+    // Overview, parametric, graphic, bass, stage, reverb, convolver, Liveprog, settings
     in-out property <int> page;
+    // Whether the parametric page shows AutoEQ instead of the filters
+    in-out property <bool> show-autoeq;
 
     title: "Kōon DSP";
     icon: @image-url("../../../assets/icons/io.github.egehansimarikk.koondsp.svg");
@@ -970,48 +979,34 @@ export component AppWindow inherits Window {
             background: Theme.scheme.surface-container-low;
             animate background { duration: Theme.motion; }
             VerticalLayout {
-                padding-top: 18px;
-                padding-bottom: 12px;
-                spacing: 10px;
+                padding-top: 14px;
+                padding-bottom: 8px;
+                spacing: 2px;
                 alignment: start;
                 HorizontalLayout {
                     alignment: center;
                     Image {
                         source: @image-url("../../../assets/icons/io.github.egehansimarikk.koondsp.svg");
-                        width: 52px;
-                        height: 52px;
+                        width: 44px;
+                        height: 44px;
                     }
                 }
                 Rectangle { height: 8px; }
-                NavItem {
-                    text: @tr("Equalizer");
-                    icon: @image-url("icons/equalizer.svg");
-                    active: root.page == 0;
-                    clicked => { root.page = 0; }
-                }
-                NavItem {
-                    text: @tr("Graphic");
-                    icon: @image-url("icons/graphic.svg");
-                    active: root.page == 1;
-                    clicked => { root.page = 1; }
-                }
-                NavItem {
-                    text: @tr("AutoEQ");
-                    icon: @image-url("icons/autoeq.svg");
-                    active: root.page == 2;
-                    clicked => { root.page = 2; }
-                }
-                NavItem {
-                    text: @tr("Effects");
-                    icon: @image-url("icons/effects.svg");
-                    active: root.page == 3;
-                    clicked => { root.page = 3; }
-                }
-                NavItem {
-                    text: @tr("Settings");
-                    icon: @image-url("icons/settings.svg");
-                    active: root.page == 4;
-                    clicked => { root.page = 4; }
+                for item[i] in [
+                    { text: @tr("Overview"), icon: @image-url("icons/overview.svg") },
+                    { text: @tr("Parametric"), icon: @image-url("icons/equalizer.svg") },
+                    { text: @tr("Graphic EQ"), icon: @image-url("icons/graphic.svg") },
+                    { text: @tr("Bass & Misc"), icon: @image-url("icons/bass.svg") },
+                    { text: @tr("Sound stage"), icon: @image-url("icons/stage.svg") },
+                    { text: @tr("Reverb"), icon: @image-url("icons/reverb.svg") },
+                    { text: @tr("Convolver"), icon: @image-url("icons/convolver.svg") },
+                    { text: "Liveprog", icon: @image-url("icons/liveprog.svg") },
+                    { text: @tr("Settings"), icon: @image-url("icons/settings.svg") },
+                ]: NavItem {
+                    text: item.text;
+                    icon: item.icon;
+                    active: root.page == i;
+                    clicked => { root.page = i; }
                 }
             }
         }
@@ -1021,15 +1016,32 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 height: 40px;
                 spacing: 14px;
-                Label {
-                    text: root.page == 0 ? @tr("Equalizer")
-                        : root.page == 1 ? @tr("Graphic equalizer")
-                        : root.page == 2 ? @tr("AutoEQ")
-                        : root.page == 3 ? @tr("Effects")
-                        : @tr("Settings");
-                    font-size: Theme.headline;
-                    font-weight: 600;
+                HorizontalLayout {
                     horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 14px;
+                    Label {
+                        text: root.page == 0 ? @tr("Overview")
+                            : root.page == 1 ? @tr("Parametric")
+                            : root.page == 2 ? @tr("Graphic equalizer")
+                            : root.page == 3 ? @tr("Bass & Misc")
+                            : root.page == 4 ? @tr("Sound stage")
+                            : root.page == 5 ? @tr("Reverb")
+                            : root.page == 6 ? @tr("Convolver")
+                            : root.page == 7 ? "Liveprog"
+                            : @tr("Settings");
+                        font-size: Theme.headline;
+                        font-weight: 600;
+                    }
+                    if root.page == 1: VerticalLayout {
+                        alignment: center;
+                        Segmented {
+                            label: @tr("Parametric / AutoEQ");
+                            options: [@tr("Bands"), "AutoEQ"];
+                            current: root.show-autoeq ? 1 : 0;
+                            selected(i) => { root.show-autoeq = i == 1; }
+                        }
+                    }
                 }
                 Label {
                     visible: !Backend.daemon-has-audio;
@@ -1067,19 +1079,27 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.page != 4: ProfileBar { }
-            if root.page == 0 || root.page == 2: Card {
+            if root.page != 8: ProfileBar { }
+            if root.page == 0: OverviewPage {
+                vertical-stretch: 1;
+                open(page) => { root.page = page; }
+            }
+            if root.page == 1: Card {
                 vertical-stretch: 1;
                 VerticalLayout {
                     padding: 14px;
                     ResponsePlot { }
                 }
             }
-            if root.page == 0: EqualizerPanel { height: 254px; }
-            if root.page == 1: GraphicPage { vertical-stretch: 1; }
-            if root.page == 2: AutoEqPanel { height: 254px; }
-            if root.page == 3: EffectsPage { vertical-stretch: 1; }
-            if root.page == 4: SettingsPage { vertical-stretch: 1; }
+            if root.page == 1 && !root.show-autoeq: EqualizerPanel { height: 254px; }
+            if root.page == 1 && root.show-autoeq: AutoEqPanel { height: 254px; }
+            if root.page == 2: GraphicPage { vertical-stretch: 1; }
+            if root.page == 3: BassPage { vertical-stretch: 1; }
+            if root.page == 4: StagePage { vertical-stretch: 1; }
+            if root.page == 5: ReverbPage { vertical-stretch: 1; }
+            if root.page == 6: ConvolverPage { vertical-stretch: 1; }
+            if root.page == 7: LiveprogPage { vertical-stretch: 1; }
+            if root.page == 8: SettingsPage { vertical-stretch: 1; }
         }
     }
     Snackbar { available-width: root.width - 48px; y: parent.height - self.height - 24px; }

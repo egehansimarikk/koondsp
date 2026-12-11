@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The real-time signal chain for one stereo stream: convolver, preamp, parametric and graphic
-//! equalizer, bass boost, stereo width, crossfeed and limiter.
+//! The real-time signal chain for one stereo stream: convolver, preamp, DDC filters, parametric and
+//! graphic equalizer, bass boost, tube, stereo width, crossfeed, reverb, script, compressor and
+//! limiter.
 //!
 //! [`create`] returns two halves. [`Controls`] stays with the control threads, [`Engine`] moves to
 //! the audio thread. They share a triple buffer for parameters and a few atomics for the meters:
@@ -10,10 +11,12 @@
 //! New parameters take effect by crossfading from the old filter chain to the new one. That is
 //! free of clicks for every kind of change, including another filter type or number of filters.
 //! The convolver comes first because it needs to hear the same input before and after a change.
+//! Reverb and script have too much memory to exist twice. They run once, between the two faded
+//! parts of the chain, and change over by themselves in the same time.
 //!
-//! Impulse responses are too large to be copied. The audio thread receives a reference, and
-//! [`Controls`] keeps another one for as long as the audio thread might use it, so that the memory
-//! is always freed on the control side.
+//! Impulse responses and scripts are too large to be copied. The audio thread receives a reference,
+//! and [`Controls`] keeps another one for as long as the audio thread might use it, so that the
+//! memory is always freed on the control side.
 
 use std::{
     f64::consts::PI,
@@ -23,15 +26,21 @@ use std::{
     },
 };
 
+use koondsp_liveprog::Values;
+
 use crate::{
     bass::{self, BassBoost},
     biquad::{Biquad, Coefficients, Filter, FilterKind},
+    compressor::{self, Compressor},
     convolver::{Convolver, Kernel},
     crossfeed::{self, Crossfeed},
-    graphic,
+    ddc, graphic,
     limiter::{Limiter, db_to_gain},
     preset::Preset,
+    reverb::{self, Reverb},
+    script::{Instance, Stage},
     stereo,
+    tube::{self, Tube},
 };
 
 /// Highest number of parametric filters the engine runs. Further filters of a preset are ignored.
@@ -39,13 +48,50 @@ pub const MAX_FILTERS: usize = 32;
 
 const CROSSFADE_SECONDS: f64 = 0.02;
 
-/// Reference to an impulse response. Two are equal if they refer to the same one.
-#[derive(Debug, Clone)]
-struct KernelRef(Arc<Kernel>);
+/// Reference to something large. Two are equal if they refer to the same thing.
+#[derive(Debug)]
+struct Shared<T>(Arc<T>);
 
-impl PartialEq for KernelRef {
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> PartialEq for Shared<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Keeps everything alive that the audio thread may still refer to.
+#[derive(Debug)]
+struct Kept<T> {
+    current: Option<Arc<T>>,
+    all: Vec<Arc<T>>,
+}
+
+impl<T> Kept<T> {
+    const fn new() -> Self {
+        Self {
+            current: None,
+            all: Vec::new(),
+        }
+    }
+
+    fn set(&mut self, current: Option<Arc<T>>) {
+        if let Some(new) = &current
+            && !self.all.iter().any(|old| Arc::ptr_eq(old, new))
+        {
+            self.all.push(Arc::clone(new));
+        }
+        self.current = current;
+    }
+
+    /// Frees what nobody else refers to any more.
+    fn clean_up(&mut self) {
+        // A count of one means that only this list has a reference.
+        self.all.retain(|item| Arc::strong_count(item) > 1);
     }
 }
 
@@ -83,10 +129,15 @@ struct Parameters {
     preamp_db: f64,
     equalizer: Filters<MAX_FILTERS>,
     graphic: Filters<{ graphic::MAX_BANDS }>,
+    ddc: ddc::Sections,
     bass: Option<bass::Settings>,
-    convolver: Option<(KernelRef, f64)>,
+    tube: Option<tube::Settings>,
+    convolver: Option<(Shared<Kernel>, f64)>,
     width: Option<f64>,
     crossfeed: Option<crossfeed::Settings>,
+    reverb: Option<reverb::Settings>,
+    script: Option<(Shared<Instance>, Values)>,
+    compressor: Option<compressor::Settings>,
 }
 
 impl Parameters {
@@ -95,13 +146,23 @@ impl Parameters {
         preamp_db: 0.0,
         equalizer: Filters::EMPTY,
         graphic: Filters::EMPTY,
+        ddc: ddc::Sections::EMPTY,
         bass: None,
+        tube: None,
         convolver: None,
         width: None,
         crossfeed: None,
+        reverb: None,
+        script: None,
+        compressor: None,
     };
 
-    fn new(preset: &Preset, kernel: Option<&Arc<Kernel>>, enabled: bool) -> Self {
+    fn new(
+        preset: &Preset,
+        kernel: Option<&Arc<Kernel>>,
+        script: Option<(&Arc<Instance>, Values)>,
+        enabled: bool,
+    ) -> Self {
         // Nobody should pass on such a preset, but noise at full volume would be a bad answer.
         if !enabled || !preset.is_valid() {
             return Self::BYPASS;
@@ -114,22 +175,37 @@ impl Parameters {
             preamp_db: preset.preamp_db,
             equalizer: Filters::new(preset.filters.iter().copied()),
             graphic: Filters::new(graphic.into_iter().flat_map(|g| g.filters())),
+            ddc: Some(&effects.ddc)
+                .filter(|d| d.enabled)
+                .map_or(ddc::Sections::EMPTY, ddc::Sections::new),
             bass: Some(effects.bass).filter(|b| b.enabled),
+            tube: Some(effects.tube).filter(|t| t.enabled),
             convolver: kernel
                 .filter(|_| effects.convolver.enabled)
-                .map(|k| (KernelRef(Arc::clone(k)), effects.convolver.gain_db)),
+                .map(|k| (Shared(Arc::clone(k)), effects.convolver.gain_db)),
             width: Some(effects.stereo)
                 .filter(|s| s.enabled)
                 .map(|s| s.width.clamp(low, high)),
             crossfeed: Some(effects.crossfeed).filter(|c| c.enabled),
+            reverb: Some(effects.reverb).filter(|r| r.enabled),
+            script: script
+                .filter(|_| effects.liveprog.enabled)
+                .map(|(instance, values)| (Shared(Arc::clone(instance)), values)),
+            compressor: Some(effects.compressor).filter(|c| c.enabled),
         }
     }
 
     /// The kernel, unless it was made for another sample rate. After a change of the rate, a
     /// suitable one arrives a moment later.
     fn kernel(&self, sample_rate: f64) -> Option<&Arc<Kernel>> {
-        let (KernelRef(kernel), _) = self.convolver.as_ref()?;
+        let (Shared(kernel), _) = self.convolver.as_ref()?;
         (f64::from(kernel.sample_rate()) == sample_rate).then_some(kernel)
+    }
+
+    /// The script, with the same restriction.
+    fn script(&self, sample_rate: f64) -> Option<(&Arc<Instance>, &Values)> {
+        let (Shared(instance), values) = self.script.as_ref()?;
+        (instance.sample_rate() == sample_rate).then_some((instance, values))
     }
 }
 
@@ -169,8 +245,9 @@ pub fn create() -> (Controls, Engine) {
     let controls = Controls {
         parameters: input,
         peaks: Arc::clone(&peaks),
-        kernel: None,
-        kept: Vec::new(),
+        kernels: Kept::new(),
+        scripts: Kept::new(),
+        values: None,
     };
     (controls, Engine::new(output, peaks))
 }
@@ -180,30 +257,36 @@ pub fn create() -> (Controls, Engine) {
 pub struct Controls {
     parameters: triple_buffer::Input<Parameters>,
     peaks: Arc<PeakTracker>,
-    kernel: Option<Arc<Kernel>>,
-    /// Every kernel that the audio thread may still refer to.
-    kept: Vec<Arc<Kernel>>,
+    kernels: Kept<Kernel>,
+    scripts: Kept<Instance>,
+    /// Parameters of the script.
+    values: Option<Values>,
 }
 
 impl Controls {
     /// Replaces preset and bypass state together. If the audio thread has not picked up an earlier
     /// change yet, that one is skipped.
     pub fn set(&mut self, preset: &Preset, enabled: bool) {
-        let parameters = Parameters::new(preset, self.kernel.as_ref(), enabled);
+        let script = self.scripts.current.as_ref().zip(self.values);
+        let kernel = self.kernels.current.as_ref();
+        let parameters = Parameters::new(preset, kernel, script, enabled);
         self.parameters.write(parameters);
-        // A count of one means that only this list refers to the kernel.
-        self.kept.retain(|kernel| Arc::strong_count(kernel) > 1);
+        self.kernels.clean_up();
+        self.scripts.clean_up();
     }
 
     /// Chooses the impulse response that the next call of [`Self::set`] makes available to the
     /// convolver. It must have been made for the sample rate the engine runs at.
     pub fn set_kernel(&mut self, kernel: Option<Arc<Kernel>>) {
-        if let Some(kernel) = &kernel
-            && !self.kept.iter().any(|k| Arc::ptr_eq(k, kernel))
-        {
-            self.kept.push(Arc::clone(kernel));
-        }
-        self.kernel = kernel;
+        self.kernels.set(kernel);
+    }
+
+    /// Chooses the script and its parameters that the next call of [`Self::set`] makes available.
+    /// It must have been prepared for the sample rate the engine runs at.
+    pub fn set_script(&mut self, script: Option<(Arc<Instance>, Values)>) {
+        let (instance, values) = script.unzip();
+        self.scripts.set(instance);
+        self.values = values;
     }
 
     /// Returns the peaks since the last call and starts over.
@@ -242,15 +325,28 @@ fn continue_sections<const N: usize>(
     }
 }
 
-/// Everything between convolver and limiter.
+fn ddc_sections(parameters: &Parameters, sample_rate: f64) -> Sections<{ ddc::MAX_SECTIONS }> {
+    let mut sections = [[Biquad::new(Coefficients::IDENTITY); 2]; ddc::MAX_SECTIONS];
+    let coefficients = parameters.ddc.coefficients(sample_rate);
+    for (section, coefficients) in sections.iter_mut().zip(coefficients) {
+        *section = [Biquad::new(coefficients); 2];
+    }
+    sections
+}
+
+/// Everything between convolver and limiter, apart from reverb and script.
 #[derive(Debug, Clone)]
 struct Chain {
     parameters: Parameters,
     gain: f64,
+    ddc: Sections<{ ddc::MAX_SECTIONS }>,
+    ddc_count: usize,
     equalizer: Sections<MAX_FILTERS>,
     graphic: Sections<{ graphic::MAX_BANDS }>,
     bass: Option<BassBoost>,
+    tube: Option<Tube>,
     crossfeed: Option<Crossfeed>,
+    compressor: Option<Compressor>,
 }
 
 impl Chain {
@@ -261,12 +357,18 @@ impl Chain {
         };
         Self {
             gain: db_to_gain(parameters.preamp_db + convolver_db),
+            ddc: ddc_sections(&parameters, sample_rate),
+            ddc_count: parameters.ddc.coefficients(sample_rate).count(),
             equalizer: sections(&parameters.equalizer, sample_rate),
             graphic: sections(&parameters.graphic, sample_rate),
             bass: parameters.bass.map(|b| BassBoost::new(&b, sample_rate)),
+            tube: parameters.tube.map(|t| Tube::new(&t, sample_rate)),
             crossfeed: parameters
                 .crossfeed
                 .map(|c| Crossfeed::new(&c, sample_rate)),
+            compressor: parameters
+                .compressor
+                .map(|c| Compressor::new(&c, sample_rate)),
             parameters,
         }
     }
@@ -274,6 +376,9 @@ impl Chain {
     /// Like [`Self::new`], but goes on where `previous` is now.
     fn following(previous: &Self, parameters: Parameters, sample_rate: f64) -> Self {
         let mut chain = Self::new(parameters, sample_rate);
+        if chain.parameters.ddc == previous.parameters.ddc {
+            chain.ddc = previous.ddc;
+        }
         continue_sections(
             (&mut chain.equalizer, &chain.parameters.equalizer),
             (&previous.equalizer, &previous.parameters.equalizer),
@@ -292,21 +397,32 @@ impl Chain {
         if let (Some(new), Some(old)) = (&mut chain.crossfeed, &previous.crossfeed) {
             new.continue_from(old);
         }
+        if let (Some(new), Some(old)) = (&mut chain.tube, &previous.tube) {
+            new.continue_from(old);
+        }
+        if let (Some(new), Some(old)) = (&mut chain.compressor, &previous.compressor) {
+            new.continue_from(old);
+        }
         chain
     }
 
+    /// Everything before the reverb.
     #[inline]
     fn process(&mut self, frame: [f64; 2]) -> [f64; 2] {
         let [mut left, mut right] = frame.map(|x| x * self.gain);
+        let ddc = &mut self.ddc[..self.ddc_count];
         let equalizer = &mut self.equalizer[..self.parameters.equalizer.count];
         let graphic = &mut self.graphic[..self.parameters.graphic.count];
-        for [l, r] in equalizer.iter_mut().chain(graphic) {
+        for [l, r] in ddc.iter_mut().chain(equalizer).chain(graphic) {
             left = l.process(left);
             right = r.process(right);
         }
         let mut frame = [left, right];
         if let Some(bass) = &mut self.bass {
             frame = bass.process(frame);
+        }
+        if let Some(tube) = &mut self.tube {
+            frame = tube.process(frame);
         }
         if let Some(width) = self.parameters.width {
             frame = stereo::widen(frame, width);
@@ -317,14 +433,30 @@ impl Chain {
         frame
     }
 
+    /// Everything after the script.
+    #[inline]
+    fn finish(&mut self, frame: [f64; 2]) -> [f64; 2] {
+        match &mut self.compressor {
+            Some(compressor) => compressor.process(frame),
+            None => frame,
+        }
+    }
+
     fn flush_denormals(&mut self) {
+        let ddc = &mut self.ddc[..self.ddc_count];
         let equalizer = &mut self.equalizer[..self.parameters.equalizer.count];
         let graphic = &mut self.graphic[..self.parameters.graphic.count];
-        for section in equalizer.iter_mut().chain(graphic).flatten() {
+        for section in ddc.iter_mut().chain(equalizer).chain(graphic).flatten() {
             section.flush_denormals();
         }
         if let Some(bass) = &mut self.bass {
             bass.flush_denormals();
+        }
+        if let Some(tube) = &mut self.tube {
+            tube.flush_denormals();
+        }
+        if let Some(compressor) = &mut self.compressor {
+            compressor.flush_denormals();
         }
         if let Some(crossfeed) = &mut self.crossfeed {
             crossfeed.flush_denormals();
@@ -346,6 +478,8 @@ pub struct Engine {
     next: Chain,
     fade_position: usize,
     fade_length: usize,
+    reverb: Reverb,
+    script: Stage,
     limiter: Limiter,
 }
 
@@ -364,6 +498,8 @@ impl Engine {
             next: chain,
             fade_position: fade_length,
             fade_length,
+            reverb: Reverb::new(sample_rate),
+            script: Stage::default(),
             limiter: Limiter::new(sample_rate),
         }
     }
@@ -398,6 +534,8 @@ impl Engine {
         }
         self.peaks.record(peaks);
         self.current.flush_denormals();
+        self.reverb.flush_denormals();
+        self.script.finish_block();
     }
 
     fn restart(&mut self, sample_rate: f64) {
@@ -405,7 +543,12 @@ impl Engine {
         let parameters = self.parameters.read().clone();
         self.convolver
             .restart(parameters.kernel(sample_rate).map(Arc::clone));
+        self.reverb.restart(parameters.reverb.as_ref(), sample_rate);
+        self.script.restart(parameters.script(sample_rate));
         self.pending = None;
+        // It may refer to a script that is no longer in use.
+        self.next.parameters.convolver = None;
+        self.next.parameters.script = None;
         self.current = Chain::new(parameters, sample_rate);
         self.fade_length = ((sample_rate * CROSSFADE_SECONDS) as usize).max(1);
         self.fade_position = self.fade_length;
@@ -430,6 +573,8 @@ impl Engine {
         if self.convolver.is_ready()
             && let Some(parameters) = self.pending.take()
         {
+            self.reverb.change(parameters.reverb.as_ref());
+            self.script.change(parameters.script(self.sample_rate));
             self.next = Chain::following(&self.current, parameters, self.sample_rate);
             self.fade_position = 0;
         }
@@ -444,23 +589,42 @@ impl Engine {
         let (frame, next_frame) = self.convolver.process(frame);
         let mut output = self.current.process(frame);
         let mut limit = self.current.parameters.enabled;
-        if self.is_fading() {
-            let next = self.next.process(next_frame);
-            limit |= self.next.parameters.enabled;
+        let is_fading = self.is_fading();
+        let mut weight = 1.0;
+        if is_fading {
             self.fade_position += 1;
             let progress = self.fade_position as f64 / self.fade_length as f64;
-            let weight = 0.5 - 0.5 * (PI * progress).cos();
-            for (out, next) in output.iter_mut().zip(next) {
-                *out += (next - *out) * weight;
-            }
+            weight = 0.5 - 0.5 * (PI * progress).cos();
+            fade(&mut output, self.next.process(next_frame), weight);
+            limit |= self.next.parameters.enabled;
+        }
+
+        let frame = self
+            .script
+            .process(self.reverb.process(output, weight), weight);
+
+        let mut output = self.current.finish(frame);
+        if is_fading {
+            fade(&mut output, self.next.finish(frame), weight);
             if !self.is_fading() {
                 std::mem::swap(&mut self.current, &mut self.next);
                 self.convolver.finish_switch();
-                // Lets the control side free the old kernel.
+                self.reverb.finish_change();
+                self.script.finish_change();
+                // Lets the control side free the old kernel and the old script.
                 self.next.parameters.convolver = None;
+                self.next.parameters.script = None;
             }
         }
         self.limiter.process(output, limit)
+    }
+}
+
+/// Replaces a share of `frame` with `next`.
+#[inline]
+fn fade(frame: &mut [f64; 2], next: [f64; 2], weight: f64) {
+    for (x, next) in frame.iter_mut().zip(next) {
+        *x += (next - *x) * weight;
     }
 }
 
@@ -688,7 +852,7 @@ mod tests {
         run(&mut engine, &[0.1; 4800]);
         assert_eq!(
             engine.current.parameters,
-            Parameters::new(&preset(7), None, true)
+            Parameters::new(&preset(7), None, None, true)
         );
     }
 
@@ -789,7 +953,7 @@ mod tests {
         }
         let alive = previous.iter().filter(|k| k.strong_count() > 0).count();
         assert_eq!(alive, 1, "only the one in use");
-        assert_eq!(controls.kept.len(), 1);
+        assert_eq!(controls.kernels.all.len(), 1);
     }
 
     #[test]
@@ -812,10 +976,201 @@ mod tests {
         assert!((level(96_000.0) - 0.25).abs() < 1e-4);
     }
 
+    fn script(source: &str) -> (Arc<Instance>, Values) {
+        let program = koondsp_liveprog::Program::compile(source).unwrap();
+        let values = program.defaults();
+        let instance = Instance::new(Arc::new(program), FS, &values).unwrap();
+        (Arc::new(instance), values)
+    }
+
+    fn values(source: &str, name: &str, value: f64) -> Values {
+        let program = koondsp_liveprog::Program::compile(source).unwrap();
+        program.values(&[(name.to_owned(), value)].into())
+    }
+
+    const GAIN: &str = "gain:0.5<0,4>Gain\n@slider\ng = gain;\n@sample\nspl0 *= g; spl1 *= g;";
+
+    /// All effects except the convolver, with everything that bends the curve of the sound.
+    fn new_effects() -> Preset {
+        let mut preset = all_effects();
+        let effects = &mut preset.effects;
+        effects.convolver.enabled = false;
+        effects.ddc = ddc::parse("SR_48000:1.01,-1.9,0.9,1.9,-0.91").unwrap().0;
+        effects.tube.enabled = true;
+        effects.reverb = reverb::Settings {
+            enabled: true,
+            ..reverb::Settings::PRESETS[3]
+        };
+        effects.liveprog.enabled = true;
+        effects.compressor.enabled = true;
+        preset
+    }
+
+    #[test]
+    fn large_effects_can_be_switched_without_clicks() {
+        let verb = koondsp_liveprog::builtin::find("builtin/hadamVerb").unwrap();
+        let scripts = [script(verb.source), script(GAIN)];
+        let off = Preset {
+            preamp_db: -14.0,
+            ..Preset::default()
+        };
+        let mut other = new_effects();
+        other.effects.reverb = reverb::Settings {
+            enabled: true,
+            ..reverb::Settings::PRESETS[1]
+        };
+        other.effects.tube.drive = 1.0;
+        other.effects.compressor.threshold_db = -50.0;
+        let steps = [
+            (new_effects(), Some(0)),
+            (off, None),
+            (other.clone(), Some(1)),
+            (new_effects(), Some(1)),
+            (other, Some(0)),
+        ];
+        let (mut controls, mut engine) = create();
+        let mut output = Vec::new();
+        for block in 0..400 {
+            let (preset, script) = &steps[(block / 7) % steps.len()];
+            controls.set_script(script.map(|i: usize| scripts[i].clone()));
+            controls.set(preset, block % 50 != 0);
+            output.extend(run(&mut engine, &sine(100.0, 0.25, block * 480, 480)));
+        }
+        let roughness = output
+            .windows(3)
+            .skip(200)
+            .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+            .fold(0.0, f32::max);
+        assert!(roughness < 0.003, "{roughness}");
+        assert!(scripts.iter().all(|(script, _)| script.failure().is_none()));
+    }
+
+    #[test]
+    fn scripts_take_new_values_while_they_play() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        preset.effects.liveprog.enabled = true;
+        let (instance, defaults) = script(GAIN);
+        let mut level = |values: Option<Values>, rate: f64| {
+            controls.set_script(values.map(|v| (Arc::clone(&instance), v)));
+            controls.set(&preset, true);
+            let mut last = 0.0;
+            for _ in 0..4 {
+                engine.process(rate, 2400, |_| [0.5; 2], |_, [l, _]| last = l);
+            }
+            last
+        };
+        assert_eq!(level(None, FS), 0.5);
+        assert_eq!(level(Some(defaults), FS), 0.25);
+        assert_eq!(level(Some(values(GAIN, "gain", 1.5)), FS), 0.75);
+        // It was made for another rate.
+        assert_eq!(level(Some(defaults), 96_000.0), 0.5);
+        assert_eq!(level(Some(defaults), FS), 0.25);
+    }
+
+    #[test]
+    fn a_script_that_takes_too_long_is_skipped_and_reported() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        preset.effects.liveprog.enabled = true;
+        let (instance, values) = script("@sample\nwhile(1); spl0 = 0;");
+        controls.set_script(Some((Arc::clone(&instance), values)));
+        controls.set(&preset, true);
+        let output = run(&mut engine, &[0.5; 9600]);
+        assert_eq!(output[9599], 0.5);
+        assert_eq!(
+            instance.failure(),
+            Some(koondsp_liveprog::ErrorKind::TooSlow)
+        );
+    }
+
+    #[test]
+    fn scripts_are_freed_by_the_control_side_once_unused() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        preset.effects.liveprog.enabled = true;
+        let mut previous = Vec::new();
+        for step in 0..6 {
+            let new = script(GAIN);
+            previous.push(Arc::downgrade(&new.0));
+            controls.set_script(Some(new));
+            for _ in 0..4 {
+                preset.preamp_db -= 0.1;
+                controls.set(&preset, true);
+                let rate = if step == 3 { 96_000.0 } else { FS };
+                engine.process(rate, 4800, |_| [0.1; 2], |_, _| {});
+            }
+        }
+        let alive = previous.iter().filter(|s| s.strong_count() > 0).count();
+        assert_eq!(alive, 1, "only the one in use");
+    }
+
+    #[test]
+    fn the_compressor_works_in_front_of_the_limiter() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        preset.effects.compressor = compressor::Settings {
+            enabled: true,
+            detector: compressor::Detector::Peak,
+            threshold_db: -20.0,
+            ratio: 4.0,
+            knee_db: 0.0,
+            makeup_db: 0.0,
+            ..compressor::Settings::default()
+        };
+        controls.set(&preset, true);
+        let output = run(&mut engine, &[1.0; 96_000]);
+        let level = 20.0 * f64::from(output[95_999]).log10();
+        assert!((level + 15.0).abs() < 0.01, "{level}");
+
+        preset.effects.compressor.makeup_db = 24.0;
+        controls.set(&preset, true);
+        let output = run(&mut engine, &[1.0; 48_000]);
+        assert!(peak(&output) <= db_to_gain(CEILING_DB));
+        assert!(output[47_999] > 0.95);
+    }
+
+    #[test]
+    fn ddc_filters_shape_the_sound_as_calculated() {
+        let mut preset = Preset {
+            filters: vec![peaking(700.0, 4.0)],
+            ..Preset::default()
+        };
+        let text = "SR_48000:1.02,-1.9,0.9,1.9,-0.92,0.98,-1.5,0.7,1.5,-0.68";
+        preset.effects.ddc = ddc::parse(text).unwrap().0;
+        preset.preamp_db = preset.auto_preamp_db(FS);
+        assert!(preset.preamp_db < -3.0);
+        let (mut controls, mut engine) = create();
+        controls.set(&preset, true);
+        let chain = preset.correction(FS);
+        assert_eq!(chain.len(), 3);
+        for freq in [100.0, 1500.0, 6000.0] {
+            let output = run(&mut engine, &sine(freq, 0.25, 0, 48_000));
+            let measured = 20.0 * (peak(&output[24_000..]) / 0.25).log10();
+            let response = crate::response::sections_response_db(&chain, &[freq], FS)[0];
+            let expected = preset.preamp_db + response;
+            assert!((measured - expected).abs() < 0.05, "{measured} {expected}");
+        }
+        preset.effects.ddc.enabled = false;
+        assert_eq!(preset.correction(FS).len(), 1);
+    }
+
     #[test]
     fn invalid_presets_are_bypassed() {
-        let mut preset = all_effects();
-        preset.effects.crossfeed.freq = f64::NAN;
-        assert_eq!(Parameters::new(&preset, None, true), Parameters::BYPASS);
+        let change: [fn(&mut Preset); 5] = [
+            |p| p.effects.crossfeed.freq = f64::NAN,
+            |p| p.effects.reverb.mix = f64::INFINITY,
+            |p| p.effects.tube.drive = f64::NAN,
+            |p| p.effects.compressor.ratio = f64::NAN,
+            // Unstable
+            |p| p.effects.ddc.sections_48000.push([1.0, 0.0, 0.0, 0.0, 1.5]),
+        ];
+        for change in change {
+            let mut preset = all_effects();
+            assert!(preset.is_valid());
+            change(&mut preset);
+            let parameters = Parameters::new(&preset, None, None, true);
+            assert_eq!(parameters, Parameters::BYPASS);
+        }
     }
 }

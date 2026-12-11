@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+desc: Mid-side harmonic widener
+author: The Kōon DSP contributors
+
+width:140<0,300,1>Width (%)
+harmonics:20<0,100,1>Side harmonics (%)
+crossover:150<20,1000,1>Widen above (Hz)
+trim:0<-12,12,0.1>Output (dB)
+
+//@tr desc Orta-yan harmonik genişletici
+//@tr width Genişlik (%)
+//@tr harmonics Yan kanal harmonikleri (%)
+//@tr crossover Şunun üstünü genişlet (Hz)
+//@tr trim Çıkış (dB)
+
+// Only the difference between the channels is changed. Their sum, and with it everything in the
+// centre, stays as it is.
+
+@init
+smooth = 1 - exp(-1 / (0.02 * srate));
+wide = 1;
+level = 1;
+
+@slider
+split = 1 - exp(-2 * $pi * crossover / srate);
+level_wanted = 10 ^ (trim / 20);
+
+@sample
+wide += (width * 0.01 - wide) * smooth;
+rich += (harmonics * 0.02 - rich) * smooth;
+level += (level_wanted - level) * smooth;
+
+mid = (spl0 + spl1) * 0.5;
+side = (spl0 - spl1) * 0.5;
+bass += (side - bass) * split;
+high = side - bass;
+// What saturation would take away consists of new harmonics.
+high = high * wide + (high - tanh(6 * high) / 6) * rich;
+side = bass + high;
+spl0 = (mid + side) * level;
+spl1 = (mid - side) * level;

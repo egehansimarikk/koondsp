@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+desc: Stereo all-pass phase shifter
+author: The Kōon DSP contributors
+
+lowest:300<20,5000,1>Lowest frequency (Hz)
+highest:2400<100,12000,1>Highest frequency (Hz)
+rate:0.4<0,10,0.01>Rate (Hz)
+depth:70<0,100,1>Depth (%)
+feedback:35<0,90,1>Feedback (%)
+spread:90<0,180,1>Stereo phase (°)
+
+//@tr desc Stereo tüm geçiren faz kaydırıcı
+//@tr lowest En düşük frekans (Hz)
+//@tr highest En yüksek frekans (Hz)
+//@tr rate Hız (Hz)
+//@tr depth Derinlik (%)
+//@tr feedback Geri besleme (%)
+//@tr spread Stereo faz (°)
+
+// Six all-pass filters shift the phase without changing the level. Added to the original sound,
+// that cancels some frequencies, which an oscillator moves up and down.
+
+@init
+smooth = 1 - exp(-1 / (0.02 * srate));
+
+function stage(x) instance(z) local(y) (
+  y = z - a * x;
+  z = x + a * y;
+  y;
+);
+function shift(x, phase) instance(last s1 s2 s3 s4 s5 s6) local(t) (
+  t = tan($pi * min(lowest * ratio ^ (0.5 + 0.5 * sin(phase)), srate * 0.45) / srate);
+  a = (1 - t) / (1 + t);
+  last = s6.stage(s5.stage(s4.stage(s3.stage(s2.stage(s1.stage(x + last * back))))));
+  x + (last - x) * blend;
+);
+
+@slider
+ratio = highest / lowest;
+turn = 2 * $pi * rate / srate;
+offset = spread * $pi / 180;
+
+@sample
+back += (feedback * 0.01 - back) * smooth;
+blend += (depth * 0.005 - blend) * smooth;
+phase += turn;
+phase > 2 * $pi ? phase -= 2 * $pi;
+spl0 = left.shift(spl0, phase);
+spl1 = right.shift(spl1, phase + offset);

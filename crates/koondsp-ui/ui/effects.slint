@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bass boost, convolver, crossfeed and stereo width.
+// Pages of the effects: bass, tube and compressor, sound stage, reverb, and convolver with DDC.
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Backend, Dialog } from "backend.slint";
-import { Button, Card, Dropdown, IconButton, Label, Segmented, SliderRow, Switch } from "widgets.slint";
+import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, Segmented, SliderRow, Switch } from "widgets.slint";
 
 component EffectCard inherits Card {
     in property <string> title;
     in property <string> caption;
     in property <bool> checked;
+    in property <bool> can-toggle: true;
     callback toggled(checked: bool);
 
     // Equal shares, whatever is inside
@@ -28,6 +29,7 @@ component EffectCard inherits Card {
                 Switch {
                     label: root.title;
                     checked: root.checked;
+                    enabled: root.can-toggle;
                     toggled(on) => { root.toggled(on); }
                 }
             }
@@ -41,7 +43,7 @@ component EffectCard inherits Card {
     }
 }
 
-export component EffectsPage inherits ScrollView {
+export component BassPage inherits ScrollView {
     VerticalLayout {
         alignment: start;
         spacing: 16px;
@@ -85,58 +87,142 @@ export component EffectsPage inherits ScrollView {
                 }
             }
             EffectCard {
-                title: @tr("Convolver");
-                caption: @tr("Applies the impulse response of a room, device or correction.");
-                checked: Backend.convolver-enabled;
-                toggled(on) => { Backend.set-convolver-enabled(on); }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Dropdown {
-                        label: @tr("Impulse response");
-                        placeholder: Backend.impulse-name != "" ? @tr("{} is missing", Backend.impulse-name)
-                            : @tr("No impulse response");
-                        horizontal-stretch: 1;
-                        options: Backend.impulses;
-                        current: Backend.impulse;
-                        enabled: Backend.impulses.length > 0;
-                        selected(i) => { Backend.select-impulse(i); }
-                    }
-                    Button {
-                        text: @tr("Import…");
-                        icon: @image-url("icons/import.svg");
-                        enabled: Backend.daemon-connected;
-                        clicked => { Backend.import-impulse(); }
-                    }
-                    IconButton {
-                        icon: @image-url("icons/delete.svg");
-                        label: @tr("Delete impulse response");
-                        enabled: Backend.daemon-connected && Backend.impulse >= 0;
-                        clicked => { Backend.dialog = Dialog.delete-impulse; }
-                    }
-                }
-                Label {
-                    property <string> kind: Backend.impulse-info.channels == 1 ? @tr("Mono")
-                        : Backend.impulse-info.channels == 2 ? @tr("Stereo") : @tr("True stereo");
-                    height: 24px;
-                    text: Backend.impulse-info.channels == 0
-                            ? (Backend.impulse >= 0 ? @tr("This file cannot be read.") : @tr("WAV file with 1, 2 or 4 channels"))
-                        : Backend.impulse-info.shortened
-                            ? @tr("{} · {} kHz · {} s, end cut off", self.kind, Backend.impulse-info.sample-rate, Backend.impulse-info.seconds.to-fixed(2))
-                        : @tr("{} · {} kHz · {} s", self.kind, Backend.impulse-info.sample-rate, Backend.impulse-info.seconds.to-fixed(2));
-                    color: Theme.scheme.on-surface-variant;
-                    font-size: 13px;
+                title: @tr("Tube warmth");
+                caption: @tr("Adds harmonics like a vacuum tube amplifier.");
+                checked: Backend.tube-enabled;
+                toggled(on) => { Backend.set-tube-enabled(on); }
+                SliderRow {
+                    label: @tr("Drive");
+                    unit: "%";
+                    value: Backend.tube-drive;
+                    minimum: 0;
+                    maximum: 100;
+                    step: 1;
+                    decimals: 0;
+                    enabled: Backend.tube-enabled;
+                    edited(v) => { Backend.set-tube-drive(v); }
                 }
                 SliderRow {
-                    label: @tr("Gain");
+                    label: @tr("Warmth");
+                    unit: "%";
+                    value: Backend.tube-warmth;
+                    minimum: 0;
+                    maximum: 100;
+                    step: 1;
+                    decimals: 0;
+                    enabled: Backend.tube-enabled;
+                    edited(v) => { Backend.set-tube-warmth(v); }
+                }
+                SliderRow {
+                    label: @tr("Output");
                     unit: "dB";
-                    value: Backend.convolver-gain;
-                    minimum: -24;
-                    maximum: 24;
-                    enabled: Backend.convolver-enabled;
-                    edited(v) => { Backend.set-convolver-gain(v); }
+                    value: Backend.tube-trim;
+                    minimum: -12;
+                    maximum: 12;
+                    enabled: Backend.tube-enabled;
+                    edited(v) => { Backend.set-tube-trim(v); }
                 }
             }
         }
+        HorizontalLayout {
+            EffectCard {
+                title: @tr("Compressor");
+                caption: @tr("Brings loud and quiet passages closer together.");
+                checked: Backend.compressor-enabled;
+                toggled(on) => { Backend.set-compressor-enabled(on); }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Label { text: @tr("Measures"); color: Theme.scheme.on-surface-variant; width: 92px; }
+                    Segmented {
+                        label: @tr("Measures");
+                        options: [@tr("Mean level"), @tr("Peaks")];
+                        current: Backend.compressor-detector;
+                        selected(i) => { Backend.set-compressor-detector(i); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 48px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        SliderRow {
+                            label: @tr("Threshold");
+                            unit: "dB";
+                            value: Backend.compressor-threshold;
+                            minimum: -60;
+                            maximum: 0;
+                            step: 0.5;
+                            enabled: Backend.compressor-enabled;
+                            edited(v) => { Backend.set-compressor-threshold(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Ratio");
+                            unit: ": 1";
+                            value: Backend.compressor-ratio;
+                            minimum: 1;
+                            maximum: 20;
+                            logarithmic: true;
+                            enabled: Backend.compressor-enabled;
+                            edited(v) => { Backend.set-compressor-ratio(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Knee");
+                            unit: "dB";
+                            value: Backend.compressor-knee;
+                            minimum: 0;
+                            maximum: 24;
+                            step: 0.5;
+                            enabled: Backend.compressor-enabled;
+                            edited(v) => { Backend.set-compressor-knee(v); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        SliderRow {
+                            label: @tr("Attack");
+                            unit: "ms";
+                            value: Backend.compressor-attack;
+                            minimum: 0.1;
+                            maximum: 200;
+                            logarithmic: true;
+                            enabled: Backend.compressor-enabled;
+                            edited(v) => { Backend.set-compressor-attack(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Release");
+                            unit: "ms";
+                            value: Backend.compressor-release;
+                            minimum: 5;
+                            maximum: 2000;
+                            step: 1;
+                            decimals: 0;
+                            logarithmic: true;
+                            enabled: Backend.compressor-enabled;
+                            edited(v) => { Backend.set-compressor-release(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Makeup gain");
+                            unit: "dB";
+                            value: Backend.compressor-makeup;
+                            minimum: 0;
+                            maximum: 24;
+                            enabled: Backend.compressor-enabled;
+                            edited(v) => { Backend.set-compressor-makeup(v); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component StagePage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
         HorizontalLayout {
             spacing: 16px;
             EffectCard {
@@ -192,6 +278,238 @@ export component EffectsPage inherits ScrollView {
                     decimals: 0;
                     enabled: Backend.stereo-enabled;
                     edited(v) => { Backend.set-stereo-width(v); }
+                }
+            }
+        }
+    }
+}
+
+export component ReverbPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            EffectCard {
+                title: @tr("Reverb");
+                caption: @tr("Puts the sound into a room that exists only in the computer.");
+                checked: Backend.reverb-enabled;
+                toggled(on) => { Backend.set-reverb-enabled(on); }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    for preset[i] in [
+                        @tr("Small room"),
+                        @tr("Studio booth"),
+                        @tr("Warm plate"),
+                        @tr("Concert hall"),
+                        @tr("Ambient space"),
+                    ]: Chip {
+                        text: preset;
+                        selected: i == Backend.reverb-preset;
+                        clicked => { Backend.set-reverb-preset(i); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Label {
+                        text: @tr("Decays in {} s", Backend.reverb-decay.to-fixed(1));
+                        color: Theme.scheme.on-surface-variant;
+                        horizontal-alignment: right;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 48px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        SliderRow {
+                            label: @tr("Room size");
+                            label-width: 104px;
+                            unit: "%";
+                            value: Backend.reverb-size;
+                            minimum: 0;
+                            maximum: 100;
+                            step: 1;
+                            decimals: 0;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-size(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Pre-delay");
+                            label-width: 104px;
+                            unit: "ms";
+                            value: Backend.reverb-pre-delay;
+                            minimum: 0;
+                            maximum: 200;
+                            step: 1;
+                            decimals: 0;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-pre-delay(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Damping");
+                            label-width: 104px;
+                            unit: "%";
+                            value: Backend.reverb-damping;
+                            minimum: 0;
+                            maximum: 100;
+                            step: 1;
+                            decimals: 0;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-damping(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Stereo spread");
+                            label-width: 104px;
+                            unit: "%";
+                            value: Backend.reverb-spread;
+                            minimum: 0;
+                            maximum: 100;
+                            step: 1;
+                            decimals: 0;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-spread(v); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        SliderRow {
+                            label: @tr("Low cut");
+                            label-width: 104px;
+                            unit: "Hz";
+                            value: Backend.reverb-low-cut;
+                            minimum: 20;
+                            maximum: 1000;
+                            step: 1;
+                            decimals: 0;
+                            logarithmic: true;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-low-cut(v); }
+                        }
+                        SliderRow {
+                            label: @tr("High cut");
+                            label-width: 104px;
+                            unit: "Hz";
+                            value: Backend.reverb-high-cut;
+                            minimum: 1000;
+                            maximum: 20000;
+                            step: 10;
+                            decimals: 0;
+                            logarithmic: true;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-high-cut(v); }
+                        }
+                        SliderRow {
+                            label: @tr("Wet/dry mix");
+                            label-width: 104px;
+                            unit: "%";
+                            value: Backend.reverb-mix;
+                            minimum: 0;
+                            maximum: 100;
+                            step: 1;
+                            decimals: 0;
+                            enabled: Backend.reverb-enabled;
+                            edited(v) => { Backend.set-reverb-mix(v); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ConvolverPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            spacing: 16px;
+            EffectCard {
+                title: @tr("Convolver");
+                caption: @tr("Applies the impulse response of a room, device or correction.");
+                checked: Backend.convolver-enabled;
+                toggled(on) => { Backend.set-convolver-enabled(on); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Dropdown {
+                        label: @tr("Impulse response");
+                        placeholder: Backend.impulse-name != "" ? @tr("{} is missing", Backend.impulse-name)
+                            : @tr("No impulse response");
+                        horizontal-stretch: 1;
+                        options: Backend.impulses;
+                        current: Backend.impulse;
+                        enabled: Backend.impulses.length > 0;
+                        selected(i) => { Backend.select-impulse(i); }
+                    }
+                    Button {
+                        text: @tr("Import…");
+                        icon: @image-url("icons/import.svg");
+                        enabled: Backend.daemon-connected;
+                        clicked => { Backend.import-impulse(); }
+                    }
+                    IconButton {
+                        icon: @image-url("icons/delete.svg");
+                        label: @tr("Delete impulse response");
+                        enabled: Backend.daemon-connected && Backend.impulse >= 0;
+                        clicked => { Backend.dialog = Dialog.delete-impulse; }
+                    }
+                }
+                Label {
+                    property <string> kind: Backend.impulse-info.channels == 1 ? @tr("Mono")
+                        : Backend.impulse-info.channels == 2 ? @tr("Stereo") : @tr("True stereo");
+                    height: 24px;
+                    text: Backend.impulse-info.channels == 0
+                            ? (Backend.impulse >= 0 ? @tr("This file cannot be read.") : @tr("WAV file with 1, 2 or 4 channels"))
+                        : Backend.impulse-info.shortened
+                            ? @tr("{} · {} kHz · {} s, end cut off", self.kind, Backend.impulse-info.sample-rate, Backend.impulse-info.seconds.to-fixed(2))
+                        : @tr("{} · {} kHz · {} s", self.kind, Backend.impulse-info.sample-rate, Backend.impulse-info.seconds.to-fixed(2));
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: 13px;
+                }
+                SliderRow {
+                    label: @tr("Gain");
+                    unit: "dB";
+                    value: Backend.convolver-gain;
+                    minimum: -24;
+                    maximum: 24;
+                    enabled: Backend.convolver-enabled;
+                    edited(v) => { Backend.set-convolver-gain(v); }
+                }
+            }
+            EffectCard {
+                title: "ViPER-DDC";
+                caption: @tr("Corrects a headphone with the filters of a .vdc file.");
+                checked: Backend.ddc-enabled;
+                can-toggle: Backend.ddc-filter-count > 0;
+                toggled(on) => { Backend.set-ddc-enabled(on); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: Backend.ddc-filter-count == 0 ? @tr("No file loaded")
+                            : Backend.ddc-name != "" ? Backend.ddc-name : @tr("Without a name");
+                        color: Backend.ddc-filter-count == 0 ? Theme.scheme.on-surface-variant : Theme.scheme.on-surface;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: @tr("Import…");
+                        icon: @image-url("icons/import.svg");
+                        clicked => { Backend.import-ddc(); }
+                    }
+                    IconButton {
+                        icon: @image-url("icons/delete.svg");
+                        label: @tr("Remove correction");
+                        enabled: Backend.ddc-filter-count > 0;
+                        clicked => { Backend.remove-ddc(); }
+                    }
+                }
+                Label {
+                    height: 24px;
+                    text: Backend.ddc-filter-count == 0 ? @tr("For JamesDSP and ViPER4Android")
+                        : @tr("{n} filter, converted to the sample rate in use" | "{n} filters, converted to the sample rate in use" % Backend.ddc-filter-count);
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: 13px;
                 }
             }
         }

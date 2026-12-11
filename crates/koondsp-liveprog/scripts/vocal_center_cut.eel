@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+desc: Karaoke center-channel attenuator
+author: The Kōon DSP contributors
+
+amount:90<0,100,1>Attenuation (%)
+low:180<20,1000,1>Keep below (Hz)
+high:7500<1000,20000,1>Keep above (Hz)
+
+//@tr desc Karaoke için orta kanal azaltıcı
+//@tr amount Azaltma (%)
+//@tr low Altını koru (Hz)
+//@tr high Üstünü koru (Hz)
+
+// Singers are usually in the centre, like the bass and the drums. Removing the centre only
+// between two frequencies spares most of the latter.
+
+@init
+smooth = 1 - exp(-1 / (0.02 * srate));
+
+function filter_set(freq, is_high) local(w c alpha) (
+  w = 2 * $pi * min(freq, srate * 0.45) / srate;
+  c = cos(w);
+  alpha = sin(w) / sqrt(2);
+  this.a1 = -2 * c / (1 + alpha);
+  this.a2 = (1 - alpha) / (1 + alpha);
+  this.b1 = (is_high ? -1 - c : 1 - c) / (1 + alpha);
+  this.b0 = abs(this.b1) / 2;
+);
+function filter_run(x) instance(a1 a2 b0 b1 z1 z2) local(y) (
+  y = b0 * x + z1;
+  z1 = b1 * x - a1 * y + z2;
+  z2 = b0 * x - a2 * y;
+  y;
+);
+
+@slider
+below.filter_set(low, 0);
+above.filter_set(high, 1);
+
+@sample
+cut += (amount * 0.01 - cut) * smooth;
+mid = (spl0 + spl1) * 0.5;
+side = (spl0 - spl1) * 0.5;
+mid += (below.filter_run(mid) + above.filter_run(mid) - mid) * cut;
+spl0 = mid + side;
+spl1 = mid - side;

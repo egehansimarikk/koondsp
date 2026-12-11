@@ -2514,6 +2514,7 @@ name = "koondsp-core"
 version = "0.1.0"
 dependencies = [
  "hound",
+ "koondsp-liveprog",
  "realfft",
  "serde",
  "serde_json",
@@ -2527,6 +2528,7 @@ version = "0.1.0"
 dependencies = [
  "koondsp-core",
  "koondsp-ipc",
+ "koondsp-liveprog",
  "pipewire",
  "serde",
  "signal-hook",
@@ -2540,8 +2542,16 @@ name = "koondsp-ipc"
 version = "0.1.0"
 dependencies = [
  "koondsp-core",
+ "koondsp-liveprog",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "koondsp-liveprog"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -2554,6 +2564,7 @@ dependencies = [
  "koondsp-autoeq",
  "koondsp-core",
  "koondsp-ipc",
+ "koondsp-liveprog",
  "ksni",
  "material-colors",
  "png",

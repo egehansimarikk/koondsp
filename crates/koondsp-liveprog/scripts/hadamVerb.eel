@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+desc: Hadamard variable delay array reverb
+author: The Kōon DSP contributors
+
+size:60<10,100,1>Room size (%)
+decay:2.2<0.2,12,0.1>Decay (s)
+damping:45<0,100,1>Damping (%)
+depth:0.4<0,2,0.01>Modulation (ms)
+rate:0.6<0.05,5,0.05>Modulation rate (Hz)
+mix:25<0,100,1>Mix (%)
+
+//@tr desc Hadamard değişken gecikme dizisi yankılanımı
+//@tr size Oda boyutu (%)
+//@tr decay Sönümlenme (sn)
+//@tr damping Tiz sönümü (%)
+//@tr depth Modülasyon (ms)
+//@tr rate Modülasyon hızı (Hz)
+//@tr mix Karışım (%)
+
+// Eight delay lines feed each other through a Hadamard matrix, which spreads every echo over all
+// of them without changing the energy. Slowly varying lengths keep the tail from ringing.
+
+@init
+SPAN = 65536;
+MASK = SPAN - 1;
+NORM = sqrt(1 / 8);
+
+function line_init(index, ms) (
+  this.buf = index * SPAN;
+  this.ms = ms;
+);
+function line_set() (
+  // Leaves room for the modulation.
+  this.target = min(this.ms * 0.001 * srate * size * 0.01, SPAN * 0.9);
+  this.gain = 10 ^ (-3 * this.target / (decay * srate));
+);
+function line_read(sway) instance(buf target delay gain low) local(p i x) (
+  delay += (target - delay) * glide;
+  p = pos - max(delay + sway, 1);
+  p < 0 ? p += SPAN;
+  i = floor(p);
+  x = buf[i];
+  x += (p - i) * (buf[(i + 1) & MASK] - x);
+  low += (x - low) * open;
+  low * gain;
+);
+
+line0.line_init(0, 43.1);
+line1.line_init(1, 47.7);
+line2.line_init(2, 56.3);
+line3.line_init(3, 61.9);
+line4.line_init(4, 71.3);
+line5.line_init(5, 79.1);
+line6.line_init(6, 88.7);
+line7.line_init(7, 97.3);
+glide = 1 - exp(-1 / (0.1 * srate));
+smooth = 1 - exp(-1 / (0.02 * srate));
+swing_cos = 1;
+
+@slider
+line0.line_set(); line1.line_set(); line2.line_set(); line3.line_set();
+line4.line_set(); line5.line_set(); line6.line_set(); line7.line_set();
+// Treble above this frequency fades faster.
+open = 1 - exp(-2 * $pi * 20000 * 0.04 ^ (damping * 0.01) / srate);
+turn = 2 * $pi * rate / srate;
+sway_max = depth * 0.001 * srate;
+
+@sample
+swing_sin += turn * swing_cos;
+swing_cos -= turn * swing_sin;
+a = sway_max * (1 + swing_sin);
+b = sway_max * (1 + swing_cos);
+c = sway_max * (1 - swing_sin);
+d = sway_max * (1 - swing_cos);
+
+x0 = line0.line_read(a); x1 = line1.line_read(b);
+x2 = line2.line_read(c); x3 = line3.line_read(d);
+x4 = line4.line_read(b); x5 = line5.line_read(a);
+x6 = line6.line_read(d); x7 = line7.line_read(c);
+
+left = x0 - x2 + x4 - x6;
+right = x1 - x3 + x5 - x7;
+
+// Hadamard matrix of size 8 in three steps
+a0 = x0 + x1; a1 = x0 - x1; a2 = x2 + x3; a3 = x2 - x3;
+a4 = x4 + x5; a5 = x4 - x5; a6 = x6 + x7; a7 = x6 - x7;
+b0 = a0 + a2; b1 = a1 + a3; b2 = a0 - a2; b3 = a1 - a3;
+b4 = a4 + a6; b5 = a5 + a7; b6 = a4 - a6; b7 = a5 - a7;
+line0.buf[pos] = spl0 + (b0 + b4) * NORM;
+line1.buf[pos] = spl1 + (b1 + b5) * NORM;
+line2.buf[pos] = spl0 + (b2 + b6) * NORM;
+line3.buf[pos] = spl1 + (b3 + b7) * NORM;
+line4.buf[pos] = spl1 + (b0 - b4) * NORM;
+line5.buf[pos] = spl0 + (b1 - b5) * NORM;
+line6.buf[pos] = spl1 + (b2 - b6) * NORM;
+line7.buf[pos] = spl0 + (b3 - b7) * NORM;
+pos = (pos + 1) & MASK;
+
+wet += (mix * 0.01 - wet) * smooth;
+spl0 += (left * 0.35 - spl0) * wet;
+spl1 += (right * 0.35 - spl1) * wet;

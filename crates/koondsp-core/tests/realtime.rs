@@ -13,10 +13,12 @@ use std::sync::Arc;
 use koondsp_core::{
     Filter, FilterKind, Preset,
     convolver::Kernel,
-    engine,
+    ddc, engine,
     graphic::{self, GraphicEq},
     impulse::Impulse,
+    script::Instance,
 };
+use koondsp_liveprog::{Program, builtin};
 
 struct Counting;
 
@@ -65,9 +67,31 @@ fn processing_never_allocates_or_frees() {
         effects.stereo.enabled = true;
         effects.crossfeed.enabled = step != 3;
         effects.convolver.enabled = step != 4;
-        // Replaces the previous kernel, which the engine must not free.
+        effects.ddc = ddc::parse("SR_44100:1,0,0,0.5,0").unwrap().0;
+        effects.tube.enabled = step != 2;
+        effects.reverb.enabled = step != 1;
+        effects.reverb.size = 0.2 * step as f64;
+        effects.compressor.enabled = true;
+        effects.liveprog.enabled = true;
+        // Replaces the previous script and kernel, which the engine must not free.
         controls.set_kernel(Some(Arc::new(Kernel::new(&impulse, *rate as u32))));
+        let program = Arc::new(Program::compile(builtin::scripts()[step].source).unwrap());
+        let defaults = program.defaults();
+        let instance = Instance::new(Arc::clone(&program), *rate, &defaults).unwrap();
+        let instance = Arc::new(instance);
+        controls.set_script(Some((Arc::clone(&instance), defaults)));
         controls.set(&preset, step != 1);
+        let before = CALLS.get();
+        for _ in 0..20 {
+            engine.process(*rate, 1024, |i| [(i as f32).sin(); 2], |_, [l, _]| sum += l);
+        }
+        assert_eq!(CALLS.get(), before, "at {rate} Hz");
+
+        // The same script with other values
+        let name = program.metadata().params[0].name.clone();
+        let values = program.values(&[(name, 1.0)].into());
+        controls.set_script(Some((instance, values)));
+        controls.set(&preset, true);
         let before = CALLS.get();
         for _ in 0..20 {
             engine.process(*rate, 1024, |i| [(i as f32).sin(); 2], |_, [l, _]| sum += l);

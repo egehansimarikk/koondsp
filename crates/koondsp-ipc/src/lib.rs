@@ -13,6 +13,7 @@ use std::{
 };
 
 use koondsp_core::Preset;
+pub use koondsp_liveprog::{Error as ScriptError, Metadata as ScriptMetadata};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Longest accepted message. Protects both sides from a peer that never sends a newline.
@@ -65,6 +66,16 @@ pub enum Request {
     DeleteImpulse {
         name: String,
     },
+    /// Copies a script into the collection and turns it on with its default values. The path must
+    /// be absolute. Mistakes in the script are reported in [`State::script`].
+    ImportScript {
+        path: String,
+    },
+    DeleteScript {
+        name: String,
+    },
+    /// Reads the script in use again, because its file has changed. It then starts over.
+    ReloadScript,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +103,8 @@ pub enum ErrorKind {
     NotFound,
     /// The file is not a WAV file that the convolver can use.
     InvalidImpulse,
+    /// The file is not a script at all.
+    InvalidScript,
     /// Anything else; the message has details.
     Other,
 }
@@ -133,6 +146,22 @@ pub struct State {
     /// The one the preset refers to, unless it cannot be read.
     #[serde(default)]
     pub impulse: Option<Impulse>,
+    /// Names of the scripts in the collection. Built-in ones are not listed; see
+    /// [`koondsp_liveprog::builtin`].
+    #[serde(default)]
+    pub scripts: Vec<String>,
+    /// The one the preset refers to.
+    #[serde(default)]
+    pub script: Option<Script>,
+}
+
+/// What is known about the script in use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Script {
+    /// Missing if the script could not be compiled.
+    pub metadata: Option<ScriptMetadata>,
+    /// Why the script does not play, if it should.
+    pub error: Option<ScriptError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -140,6 +140,8 @@ mod tests {
             include_str!("../ui/backend.slint"),
             include_str!("../ui/effects.slint"),
             include_str!("../ui/graphic.slint"),
+            include_str!("../ui/liveprog.slint"),
+            include_str!("../ui/overview.slint"),
             include_str!("../ui/plot.slint"),
             include_str!("../ui/widgets.slint"),
         ]
@@ -149,8 +151,8 @@ mod tests {
             .skip(1)
             .filter_map(|rest| rest.split('"').next())
             .collect();
-        assert!(texts.len() > 90);
-        for text in texts {
+        assert!(texts.len() > 150);
+        for text in &texts {
             let entry = format!("\nmsgid \"{text}\"\n");
             let Some((_, rest)) = catalog.split_once(&entry) else {
                 panic!("not translated: {text}");
@@ -159,6 +161,10 @@ mod tests {
                 !rest.starts_with("msgstr \"\""),
                 "empty translation: {text}"
             );
+        }
+        for entry in catalog.split("\nmsgid \"").skip(2) {
+            let text = entry.split('"').next().unwrap_or_default();
+            assert!(texts.contains(&text), "no longer used: {text}");
         }
     }
 }

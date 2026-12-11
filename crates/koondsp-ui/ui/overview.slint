@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// All parts of the signal chain at a glance, each with its switch.
+
+import { Theme } from "theme.slint";
+import { Backend } from "backend.slint";
+import { Card, Label, Switch } from "widgets.slint";
+import { ResponsePlot } from "plot.slint";
+
+// A part of the chain. A click leads to its page.
+component Module inherits Rectangle {
+    in property <string> title;
+    in property <string> status;
+    in property <image> icon;
+    in property <bool> checked;
+    in property <bool> has-switch: true;
+    in property <bool> can-toggle: true;
+    in property <bool> can-open: true;
+    callback toggled(checked: bool);
+    callback opened;
+
+    height: 64px;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 16px;
+    background: touch.has-hover && root.can-open ? Theme.scheme.surface-container-high : Theme.scheme.surface-container;
+    animate background { duration: Theme.motion; }
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.scheme.primary;
+    accessible-role: button;
+    accessible-enabled: root.can-open;
+    accessible-label: root.can-open ? @tr("Open {}", root.title) : root.title;
+    accessible-action-default => { if root.can-open { root.opened(); } }
+
+    focus := FocusScope {
+        enabled: root.can-open;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.opened();
+                return accept;
+            }
+            return reject;
+        }
+        touch := TouchArea {
+            enabled: root.can-open;
+            mouse-cursor: pointer;
+            clicked => { root.opened(); }
+        }
+    }
+    HorizontalLayout {
+        // With a position of its own, its content cannot influence the size of the tile.
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+        // In a small window, the text needs the room.
+        if root.width >= 236px: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 22px;
+                height: 22px;
+                colorize: root.checked ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.title; font-weight: 600; }
+            Label { text: root.status; color: Theme.scheme.on-surface-variant; font-size: Theme.label; }
+        }
+        if root.has-switch: VerticalLayout {
+            alignment: center;
+            Switch {
+                label: root.title;
+                checked: root.checked;
+                enabled: root.can-toggle;
+                toggled(on) => { root.toggled(on); }
+            }
+        }
+    }
+}
+
+export component OverviewPage inherits VerticalLayout {
+    // The index of a page as in app.slint
+    callback open(page: int);
+
+    spacing: 16px;
+    Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 14px;
+            ResponsePlot { }
+        }
+    }
+    // In the order in which the sound passes them
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            Module {
+                title: @tr("Convolver");
+                status: Backend.impulse-name != "" ? Backend.impulse-name : @tr("No impulse response");
+                icon: @image-url("icons/convolver.svg");
+                checked: Backend.convolver-enabled;
+                can-toggle: Backend.impulse-name != "" || Backend.convolver-enabled;
+                toggled(on) => { Backend.set-convolver-enabled(on); }
+                opened => { root.open(6); }
+            }
+            Module {
+                title: "ViPER-DDC";
+                status: Backend.ddc-filter-count == 0 ? @tr("No file loaded")
+                    : Backend.ddc-name != "" ? Backend.ddc-name : @tr("Without a name");
+                icon: @image-url("icons/ddc.svg");
+                checked: Backend.ddc-enabled;
+                can-toggle: Backend.ddc-filter-count > 0;
+                toggled(on) => { Backend.set-ddc-enabled(on); }
+                opened => { root.open(6); }
+            }
+            Module {
+                title: @tr("Parametric EQ");
+                status: @tr("{n} filter" | "{n} filters" % Backend.bands.length);
+                icon: @image-url("icons/equalizer.svg");
+                checked: Backend.bands.length > 0;
+                has-switch: false;
+                opened => { root.open(1); }
+            }
+            Module {
+                title: @tr("Graphic EQ");
+                status: Backend.graphic-layout == 0 ? @tr("10 bands") : @tr("31 bands");
+                icon: @image-url("icons/graphic.svg");
+                checked: Backend.graphic-enabled;
+                toggled(on) => { Backend.set-graphic-enabled(on); }
+                opened => { root.open(2); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Module {
+                title: @tr("Bass boost");
+                status: "+" + Backend.bass-gain.to-fixed(1) + " dB · " + Backend.bass-freq.to-fixed(0) + " Hz";
+                icon: @image-url("icons/bass.svg");
+                checked: Backend.bass-enabled;
+                toggled(on) => { Backend.set-bass-enabled(on); }
+                opened => { root.open(3); }
+            }
+            Module {
+                title: @tr("Tube warmth");
+                status: @tr("Drive {} %", Backend.tube-drive.to-fixed(0));
+                icon: @image-url("icons/tube.svg");
+                checked: Backend.tube-enabled;
+                toggled(on) => { Backend.set-tube-enabled(on); }
+                opened => { root.open(3); }
+            }
+            Module {
+                title: @tr("Stereo width");
+                status: @tr("{} %", Backend.stereo-width.to-fixed(0));
+                icon: @image-url("icons/stage.svg");
+                checked: Backend.stereo-enabled;
+                toggled(on) => { Backend.set-stereo-enabled(on); }
+                opened => { root.open(4); }
+            }
+            Module {
+                title: @tr("Crossfeed");
+                status: Backend.crossfeed-freq.to-fixed(0) + " Hz · " + Backend.crossfeed-feed.to-fixed(1) + " dB";
+                icon: @image-url("icons/crossfeed.svg");
+                checked: Backend.crossfeed-enabled;
+                toggled(on) => { Backend.set-crossfeed-enabled(on); }
+                opened => { root.open(4); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Module {
+                title: @tr("Reverb");
+                status: @tr("Decays in {} s", Backend.reverb-decay.to-fixed(1));
+                icon: @image-url("icons/reverb.svg");
+                checked: Backend.reverb-enabled;
+                toggled(on) => { Backend.set-reverb-enabled(on); }
+                opened => { root.open(5); }
+            }
+            Module {
+                title: "Liveprog";
+                status: Backend.script-name != "" ? Backend.script-name : @tr("No script selected");
+                icon: @image-url("icons/liveprog.svg");
+                checked: Backend.liveprog-enabled;
+                can-toggle: Backend.script-name != "";
+                toggled(on) => { Backend.set-liveprog-enabled(on); }
+                opened => { root.open(7); }
+            }
+            Module {
+                title: @tr("Compressor");
+                status: Backend.compressor-threshold.to-fixed(0) + " dB · " + Backend.compressor-ratio.to-fixed(1) + " : 1";
+                icon: @image-url("icons/compressor.svg");
+                checked: Backend.compressor-enabled;
+                toggled(on) => { Backend.set-compressor-enabled(on); }
+                opened => { root.open(3); }
+            }
+            Module {
+                title: @tr("Limiter");
+                status: @tr("-0.1 dBFS, always on");
+                icon: @image-url("icons/limiter.svg");
+                checked: Backend.dsp-enabled;
+                has-switch: false;
+                can-open: false;
+            }
+        }
+    }
+}
