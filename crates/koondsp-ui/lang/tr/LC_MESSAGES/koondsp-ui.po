@@ -177,8 +177,20 @@ msgstr "Temadan"
 msgid "Language"
 msgstr "Dil"
 
-msgid "Background service"
-msgstr "Arka plan hizmeti"
+msgid "Closing the window only hides it. Quitting also ends the sound processing."
+msgstr "Pencereyi kapatmak onu yalnızca gizler. Uygulamadan çıkmak ses işlemeyi de sonlandırır."
+
+msgid "This desktop shows no tray icons, so closing the window also ends the sound processing."
+msgstr "Bu masaüstü tepsi simgelerini göstermiyor; bu yüzden pencereyi kapatmak ses işlemeyi de sonlandırır."
+
+msgid "Start background engine on login"
+msgstr "Arka plan motorunu oturum açılışında başlat"
+
+msgid "Your sound is then processed without opening this window first."
+msgstr "Böylece ses, bu pencere açılmadan da işlenir."
+
+msgid "Cannot change the start on login: {}"
+msgstr "Oturum açılışında başlatma ayarı değiştirilemedi: {}"
 
 msgid "Not running. Changes are not saved."
 msgstr "Çalışmıyor. Değişiklikler kaydedilmiyor."
@@ -317,14 +329,14 @@ msgstr "Bu ad kullanılamaz."
 msgid "This profile or device no longer exists."
 msgstr "Bu profil veya aygıt artık yok."
 
-msgid "The background service reports: {}"
-msgstr "Arka plan hizmetinin bildirimi: {}"
+msgid "The background engine reports: {}"
+msgstr "Arka plan motorunun bildirimi: {}"
 
 msgid "PipeWire is not available"
 msgstr "PipeWire kullanılamıyor"
 
-msgid "Background service not running"
-msgstr "Arka plan hizmeti çalışmıyor"
+msgid "Background engine not running"
+msgstr "Arka plan motoru çalışmıyor"
 
 msgid "In"
 msgstr "Giriş"

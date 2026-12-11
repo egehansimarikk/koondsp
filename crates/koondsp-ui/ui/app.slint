@@ -688,7 +688,11 @@ component SettingsPage inherits ScrollView {
                     spacing: 6px;
                     Label { text: @tr("Keep running in the tray"); font-size: Theme.title; font-weight: 600; }
                     Label {
-                        text: Backend.tray-available
+                        text: Backend.engine-is-child
+                            ? (Backend.tray-available
+                                ? @tr("Closing the window only hides it. Quitting also ends the sound processing.")
+                                : @tr("This desktop shows no tray icons, so closing the window also ends the sound processing."))
+                            : Backend.tray-available
                             ? @tr("Closing the window only hides it. The sound is processed either way.")
                             : @tr("This desktop shows no tray icons, so closing the window quits. The sound is processed either way.");
                         color: Theme.scheme.on-surface-variant;
@@ -701,6 +705,50 @@ component SettingsPage inherits ScrollView {
                         checked: Backend.close-to-tray;
                         enabled: Backend.tray-available;
                         toggled(on) => { Backend.set-close-to-tray(on); }
+                    }
+                }
+            }
+        }
+        Card {
+            HorizontalLayout {
+                padding: 20px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Label { text: @tr("Start background engine on login"); font-size: Theme.title; font-weight: 600; }
+                    Label {
+                        text: @tr("Your sound is then processed without opening this window first.");
+                        color: Theme.scheme.on-surface-variant;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: Backend.daemon-has-audio ? Theme.scheme.primary : Theme.scheme.error;
+                            }
+                        }
+                        Label {
+                            text: !Backend.daemon-connected ? @tr("Not running. Changes are not saved.")
+                                : Backend.daemon-has-audio ? @tr("Running, version {}.", Backend.daemon-version)
+                                : @tr("Running, version {}, but PipeWire is not available.", Backend.daemon-version);
+                            color: Theme.scheme.on-surface-variant;
+                            accessible-live-region: polite;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        label: @tr("Start background engine on login");
+                        checked: Backend.autostart;
+                        enabled: Backend.autostart-ready;
+                        toggled(on) => { Backend.set-autostart(on); }
                     }
                 }
             }
@@ -764,21 +812,6 @@ component SettingsPage inherits ScrollView {
                 }
             }
         }
-        Card {
-            VerticalLayout {
-                padding: 20px;
-                spacing: 6px;
-                Label { text: @tr("Background service"); font-size: Theme.title; font-weight: 600; }
-                Label {
-                    text: !Backend.daemon-connected ? @tr("Not running. Changes are not saved.")
-                        : Backend.daemon-has-audio ? @tr("Running, version {}.", Backend.daemon-version)
-                        : @tr("Running, version {}, but PipeWire is not available.", Backend.daemon-version);
-                    color: Theme.scheme.on-surface-variant;
-                    wrap: word-wrap;
-                    overflow: clip;
-                }
-            }
-        }
         Label {
             text: @tr("Kōon DSP {} · free software under GPL-3.0-or-later", Backend.version);
             color: Theme.scheme.on-surface-variant;
@@ -803,7 +836,8 @@ component Snackbar inherits Rectangle {
         : Backend.notice == Notice.name-taken ? @tr("This name is already taken.")
         : Backend.notice == Notice.invalid-name ? @tr("This name cannot be used.")
         : Backend.notice == Notice.profile-missing ? @tr("This profile or device no longer exists.")
-        : Backend.notice == Notice.service-error ? @tr("The background service reports: {}", Backend.notice-detail)
+        : Backend.notice == Notice.service-error ? @tr("The background engine reports: {}", Backend.notice-detail)
+        : Backend.notice == Notice.autostart-failed ? @tr("Cannot change the start on login: {}", Backend.notice-detail)
         : "";
 
     in property <length> available-width;
@@ -924,7 +958,7 @@ export component AppWindow inherits Window {
                 Label {
                     visible: !Backend.daemon-has-audio;
                     width: Backend.daemon-has-audio ? 0px : self.preferred-width;
-                    text: Backend.daemon-connected ? @tr("PipeWire is not available") : @tr("Background service not running");
+                    text: Backend.daemon-connected ? @tr("PipeWire is not available") : @tr("Background engine not running");
                     color: Theme.scheme.error;
                     font-size: 13px;
                 }

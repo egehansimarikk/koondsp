@@ -28,6 +28,7 @@ pub fn write_all(dir: &Path) -> Result<(), Box<dyn Error>> {
         accent: None,
         language: Language::English,
         close_to_tray: true,
+        portal_autostart: false,
     };
     let app = App::start(&ui, settings, None);
     app.load_demo();
@@ -52,6 +53,8 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
     show_example(app);
 
     let backend = Backend::get(ui);
+    backend.set_autostart(true);
+    backend.set_autostart_ready(true);
     for (theme, name) in ["dark", "light", "midnight", "amoled", "amber"]
         .iter()
         .enumerate()

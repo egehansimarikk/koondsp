@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Unit]
-Description=Kōon DSP background service
+Description=Kōon DSP background engine
 Documentation=https://github.com/egehansimarikk/koondsp
+# The engine waits for PipeWire by itself, also when that restarts.
 After=pipewire.service wireplumber.service
 
 [Service]
 ExecStart=/usr/bin/koondsp-daemon
 Restart=on-failure
+RestartSec=1
+# Where the desktop keeps PipeWire too, so that sound has priority over applications.
+Slice=session.slice
 NoNewPrivileges=true
 
 [Install]

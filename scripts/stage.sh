@@ -8,7 +8,7 @@ id=io.github.egehansimarikk.koondsp
 share="$dest/usr/share"
 
 install -Dm755 -t "$dest/usr/bin" target/release/koondsp-daemon target/release/koondsp-ui
-install -Dm644 -t "$dest/usr/lib/systemd/user" packaging/koondsp-daemon.service
+install -Dm644 -t "$dest/usr/lib/systemd/user" packaging/systemd/koondsp-daemon.service
 install -Dm644 -t "$share/applications" "packaging/$id.desktop"
 install -Dm644 -t "$share/metainfo" "packaging/$id.metainfo.xml"
 install -Dm644 -t "$share/icons/hicolor/scalable/apps" "assets/icons/$id.svg"

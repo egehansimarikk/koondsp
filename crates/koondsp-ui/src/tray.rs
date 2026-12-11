@@ -16,6 +16,8 @@ use resvg::{
     usvg,
 };
 
+use crate::autostart;
+
 const LOGO: &str = include_str!("../../../assets/icons/io.github.egehansimarikk.koondsp.svg");
 /// Sizes that panels commonly use, in pixels.
 const ICON_SIZES: [u32; 5] = [22, 24, 32, 48, 64];
@@ -69,7 +71,11 @@ pub fn start(commands: async_channel::Sender<Command>) -> mpsc::Sender<State> {
             bypassed_icon: render_logo(false),
         };
         // The panel may start later than this application, or be restarted.
-        match item.assume_sni_available(true).spawn() {
+        let item = item
+            .assume_sni_available(true)
+            // A sandbox does not allow it, and nobody needs it.
+            .disable_dbus_name(autostart::is_flatpak());
+        match item.spawn() {
             Ok(handle) => {
                 while let Ok(state) = states.recv() {
                     handle.update(|item| item.state = state);

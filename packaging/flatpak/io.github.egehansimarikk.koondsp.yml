@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# See README.md in this directory for how to build it.
+id: io.github.egehansimarikk.koondsp
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang, which generates the bindings to PipeWire
+  - org.freedesktop.Sdk.Extension.llvm23
+command: koondsp-ui
+
+finish-args:
+  # Window
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # The engine adds a filter between applications and the sound card
+  - --filesystem=xdg-run/pipewire-0
+  # Tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Profiles are shared with an installation outside Flatpak...
+  - --filesystem=xdg-config/koondsp:create
+  # ...and so is the socket of the engine. There must be only one engine, whoever started it.
+  - --filesystem=xdg-run/koondsp:create
+
+build-options:
+  # clang tells the binding generator where its headers are
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin
+  env:
+    CARGO_HOME: /run/build/koondsp/cargo
+    CARGO_NET_OFFLINE: 'true'
+    LIBCLANG_PATH: /usr/lib/sdk/llvm23/lib
+
+modules:
+  - name: koondsp
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked --offline -p koondsp-daemon -p koondsp-ui
+      - install -Dm755 -t /app/bin target/release/koondsp-daemon target/release/koondsp-ui
+      - install -Dm644 -t /app/share/applications packaging/$FLATPAK_ID.desktop
+      - install -Dm644 -t /app/share/metainfo packaging/$FLATPAK_ID.metainfo.xml
+      - install -Dm644 -t /app/share/icons/hicolor/scalable/apps assets/icons/$FLATPAK_ID.svg
+      - |
+        for size in 64 128 256 512; do
+          install -Dm644 -t /app/share/icons/hicolor/${size}x${size}/apps \
+            assets/icons/${size}x${size}/$FLATPAK_ID.png
+        done
+      - install -Dm644 -t /app/share/licenses/$FLATPAK_ID LICENSE
+    sources:
+      # Flathub needs a fixed release here instead, see README.md.
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - packaging/flatpak/build
+      # Made by generate-sources.py
+      - cargo-sources.json

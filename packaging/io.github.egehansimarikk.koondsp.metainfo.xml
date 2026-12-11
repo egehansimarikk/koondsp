@@ -26,9 +26,31 @@
       <li xml:lang="tr">Equalizer APO ayarlarını içe ve dışa aktarın, JSON ve CSV filtre listelerini içe aktarın</li>
     </ul>
   </description>
+  <branding>
+    <color type="primary" scheme_preference="light">#d9ccff</color>
+    <color type="primary" scheme_preference="dark">#2b2260</color>
+  </branding>
+  <screenshots>
+    <screenshot type="default">
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/equalizer.png</image>
+      <caption>Filters in the frequency response graph</caption>
+      <caption xml:lang="tr">Frekans yanıtı grafiğinde filtreler</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/autoeq.png</image>
+      <caption>Automatic correction of a headphone</caption>
+      <caption xml:lang="tr">Bir kulaklığın otomatik düzeltilmesi</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/effects.png</image>
+      <caption>Bass boost, convolver, crossfeed and stereo width</caption>
+      <caption xml:lang="tr">Bas güçlendirme, konvolüsyon, çapraz besleme ve stereo genişliği</caption>
+    </screenshot>
+  </screenshots>
   <launchable type="desktop-id">io.github.egehansimarikk.koondsp.desktop</launchable>
   <url type="homepage">https://github.com/egehansimarikk/koondsp</url>
   <url type="bugtracker">https://github.com/egehansimarikk/koondsp/issues</url>
+  <url type="vcs-browser">https://github.com/egehansimarikk/koondsp</url>
   <provides>
     <binary>koondsp-ui</binary>
     <binary>koondsp-daemon</binary>
@@ -38,6 +60,12 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0" date="2026-12-11" type="development"/>
+    <release version="0.1.0" date="2026-12-11">
+      <url type="details">https://github.com/egehansimarikk/koondsp/releases/tag/v0.1.0</url>
+      <description>
+        <p>First release.</p>
+        <p xml:lang="tr">İlk sürüm.</p>
+      </description>
+    </release>
   </releases>
 </component>

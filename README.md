@@ -19,10 +19,8 @@
 
 ## Features
 
-**Available now**
-
 - **Processes all sound** through a native PipeWire filter. It stays out of the way of your volume
-  keys and output selection, runs at the sample rate of the hardware, and if its service stops, sound
+  keys and output selection, runs at the sample rate of the hardware, and if its engine stops, sound
   simply goes straight to the output.
 - **A profile for each output.** Plug in your headphones and their equalizer is active; switch back to
   the speakers and theirs returns. Headphone jack and built-in speakers count as separate outputs.
@@ -52,10 +50,6 @@
 - **Material 3 interface** in English and Turkish, with five themes and custom accent colors that
   change without a restart.
 
-**Planned**
-
-- Flatpak
-
 ![Effects page with bass boost, convolver, crossfeed and stereo width](assets/screenshots/effects.png)
 
 ## Installation
@@ -69,6 +63,7 @@ Replace `VERSION` with the version you downloaded.
 | Fedora Atomic | `rpm-ostree install ./koondsp-VERSION-x86_64.rpm` |
 | Any, without installing | `chmod +x koondsp-VERSION-x86_64.AppImage && ./koondsp-VERSION-x86_64.AppImage` |
 | Any, from the archive | `sudo tar -C / -xzf koondsp-VERSION-x86_64.tar.gz` |
+| Any, as a Flatpak | [Build it from the manifest](packaging/flatpak/README.md) |
 
 The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13) and PipeWire.
 
@@ -77,12 +72,17 @@ The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13) and P
 > Debian 12 have 0.4. There, *Kōon DSP Virtual Sink* is an ordinary output that you have to select
 > in the sound settings yourself.
 
-Then start the background service, which processes the sound. The AppImage does this by itself for as
-long as the interface runs, also while that is hidden in the tray.
+Then open Kōon DSP and turn on **Start background engine on login** under **Settings**. The engine
+processes the sound, whether the window is open or not. How it is started depends on the package:
 
-```sh
-systemctl --user enable --now koondsp-daemon
-```
+| Package | While the interface runs | On login |
+| --- | --- | --- |
+| RPM, archive | systemd user service | the same service, also with `systemctl --user enable --now koondsp-daemon` |
+| AppImage | started by the interface if necessary | XDG autostart entry |
+| Flatpak | started by the interface if necessary | autostart entry of the desktop portal |
+
+An engine that the interface has started ends when you quit it from the tray. One that was started on
+login stays.
 
 To include Kōon DSP in a `bootc` image:
 
@@ -129,9 +129,10 @@ sudo dnf install gcc clang pkgconf-pkg-config fontconfig-devel pipewire-devel   
 sudo apt install gcc libclang-dev pkg-config libfontconfig-dev libpipewire-0.3-dev   # Debian, Ubuntu
 
 cargo build --release
-./target/release/koondsp-daemon &
 ./target/release/koondsp-ui
 ```
+
+The interface starts the engine next to it, unless one is running or the service is installed.
 
 Checks that also run in CI:
 
@@ -160,7 +161,7 @@ scripts/render-icons.sh
 
 ```mermaid
 flowchart LR
-    ui["koondsp-ui<br>Slint interface"] -- "JSON over Unix socket" --> daemon["koondsp-daemon<br>systemd user service"]
+    ui["koondsp-ui<br>Slint interface"] -- "JSON over Unix socket" --> daemon["koondsp-daemon<br>systemd service or child process"]
     daemon --> files[("~/.config/koondsp<br>TOML and WAV files")]
     apps["Applications"] --> sink["Kōon DSP<br>Virtual Sink"]
     sink --> engine["DSP engine<br>real-time thread"] --> out["Current output"]
@@ -178,13 +179,14 @@ flowchart LR
 | `koondsp-autoeq` | Curve parsing, alignment and smoothing, bundled targets, Levenberg–Marquardt solver |
 | `koondsp-ipc` | Messages between interface and service, with a blocking client |
 | `koondsp-daemon` | PipeWire streams, output detection, profiles and settings |
-| `koondsp-ui` | Interface, tray icon, themes, plot geometry and translations |
+| `koondsp-ui` | Interface, tray icon, engine start and autostart, themes, plot geometry and translations |
 
 ## Releasing
 
 Set `version` in the root `Cargo.toml`, add the release to
-`packaging/io.github.egehansimarikk.koondsp.metainfo.xml`, commit, and push a matching tag such as
-`v0.1.0`. GitHub Actions then builds the packages and publishes them with generated release notes.
+`packaging/io.github.egehansimarikk.koondsp.metainfo.xml`, where the screenshot addresses contain it
+too, commit, and push a matching tag such as `v0.1.0`. GitHub Actions then builds the packages and
+publishes them with generated release notes.
 
 ## License
 

@@ -12,3 +12,4 @@ Categories=AudioVideo;Audio;Mixer;
 Keywords=equalizer;EQ;DSP;AutoEQ;headphones;PipeWire;
 Keywords[tr]=ekolayzer;EQ;DSP;AutoEQ;kulaklık;ses;PipeWire;
 StartupNotify=true
+SingleMainWindow=true

@@ -6,7 +6,11 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc,
+    },
 };
 
 use koondsp_autoeq::{Alignment, Curve, Options, Target, aligned, deviation, solve};
@@ -26,6 +30,7 @@ use slint::{
 use crate::{
     AppWindow, Backend, Band, Device, Dialog, GraphicBand, Impulse, Notice, Readout, Theme, Tick,
     TrayTexts,
+    autostart::Autostart,
     daemon::{Event, Link},
     graphic::{self, Drag, Mode},
     meter::Meter,
@@ -306,6 +311,8 @@ pub struct App {
     graphic_bands: Rc<VecModel<GraphicBand>>,
     link: Option<Link>,
     tray: RefCell<Option<Tray>>,
+    /// Whether the engine will end together with the interface.
+    engine_is_child: RefCell<Option<Arc<AtomicBool>>>,
 }
 
 struct Tray {
@@ -329,6 +336,7 @@ impl App {
             graphic_bands: Rc::default(),
             link,
             tray: RefCell::default(),
+            engine_is_child: RefCell::default(),
         });
 
         let backend = Backend::get(ui);
@@ -382,6 +390,66 @@ impl App {
                 app.handle_command(command);
             }
         });
+    }
+
+    /// Lets the user choose whether the engine starts on login. `is_child` tells whether it will
+    /// end together with the interface.
+    pub fn attach_autostart(
+        self: &Rc<Self>,
+        autostart: Arc<Autostart>,
+        is_child: Option<Arc<AtomicBool>>,
+    ) {
+        *self.engine_is_child.borrow_mut() = is_child;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let app = Rc::clone(self);
+        let shared = Arc::clone(&autostart);
+        Backend::get(&ui).on_set_autostart(move |enabled| {
+            let app = Rc::clone(&app);
+            let autostart = Arc::clone(&shared);
+            spawn(async move { app.set_autostart(autostart, enabled).await });
+        });
+        let app = Rc::clone(self);
+        spawn(async move {
+            let enabled = blocking::unblock(move || autostart.is_enabled()).await;
+            app.show_autostart(enabled.unwrap_or(app.model.borrow().settings.portal_autostart));
+        });
+    }
+
+    async fn set_autostart(&self, autostart: Arc<Autostart>, enabled: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let backend = Backend::get(&ui);
+        // Nothing else can be chosen until this is done.
+        backend.set_autostart(enabled);
+        backend.set_autostart_ready(false);
+        // An engine that runs without the service would be in its way.
+        let start_now = !backend.get_daemon_connected();
+        let (result, actual) = blocking::unblock(move || {
+            let result = autostart.set(enabled, start_now);
+            (result, autostart.is_enabled())
+        })
+        .await;
+        let before = self.model.borrow().settings.portal_autostart;
+        let enabled = match result {
+            Ok(enabled) => enabled,
+            Err(e) => {
+                eprintln!("koondsp-ui: cannot change autostart: {e}");
+                self.notify(Notice::AutostartFailed, &e.to_string(), 0);
+                actual.unwrap_or(before)
+            }
+        };
+        if actual.is_none() && enabled != before {
+            let mut m = self.model.borrow_mut();
+            m.settings.portal_autostart = enabled;
+            m.settings.save();
+        }
+        self.show_autostart(enabled);
+    }
+
+    fn show_autostart(&self, enabled: bool) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let backend = Backend::get(&ui);
+        backend.set_autostart(enabled);
+        backend.set_autostart_ready(true);
     }
 
     fn close_window(&self) -> CloseRequestResponse {
@@ -1189,6 +1257,8 @@ impl App {
         backend.set_daemon_connected(is_connected);
         backend.set_daemon_has_audio(state.audio == AudioStatus::Running);
         backend.set_daemon_version(state.version.as_str().into());
+        let is_child = self.engine_is_child.borrow();
+        backend.set_engine_is_child(is_child.as_ref().is_some_and(|c| c.load(Relaxed)));
 
         let index = |name: &Option<String>| {
             let position = |name| state.profiles.iter().position(|p| p == name);
@@ -1596,6 +1666,7 @@ mod tests {
             accent: None,
             language,
             close_to_tray: true,
+            portal_autostart: false,
         };
         let app = App::start(&ui, settings, None);
         Backend::get(&ui).invoke_plot_resized(900.0, 300.0);
@@ -1697,6 +1768,31 @@ mod tests {
     }
 
     #[test]
+    fn autostart_shows_what_was_achieved() {
+        let (ui, app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        assert!(!backend.get_autostart_ready());
+
+        let dir = tempfile::tempdir().unwrap();
+        let autostart = Arc::new(Autostart::in_directory(dir.path()));
+        let set = |on| pollster::block_on(app.set_autostart(Arc::clone(&autostart), on));
+        set(true);
+        assert!(backend.get_autostart() && backend.get_autostart_ready());
+        assert_eq!(autostart.is_enabled(), Some(true));
+        set(false);
+        assert!(!backend.get_autostart() && backend.get_autostart_ready());
+        assert_eq!(backend.get_notice(), Notice::None);
+
+        // A file where the directory should be
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        let broken = Arc::new(Autostart::in_directory(&file));
+        pollster::block_on(app.set_autostart(broken, true));
+        assert!(!backend.get_autostart() && backend.get_autostart_ready());
+        assert_eq!(backend.get_notice(), Notice::AutostartFailed);
+    }
+
+    #[test]
     fn files_are_imported_and_problems_reported() {
         let (ui, app) = start(Language::English);
         let backend = Backend::get(&ui);
@@ -1773,6 +1869,7 @@ mod tests {
                 graphic_bands: Rc::default(),
                 link: Some(link),
                 tray: RefCell::default(),
+                engine_is_child: RefCell::default(),
             });
             let backend = Backend::get(&ui);
             app.connect_equalizer(&backend);

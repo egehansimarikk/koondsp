@@ -29,6 +29,8 @@ rfd = "0.18"
 serde.workspace = true
 slint = "1.19"
 toml.workspace = true
+# The version and the features that ksni and rfd use.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 [build-dependencies]
 slint-build = "1.19"
@@ -49,10 +51,27 @@ summary = "Parametric equalizer with automatic headphone correction"
 license = "GPL-3.0-or-later"
 # Detection on a Debian-based build host yields library names that do not exist on Fedora.
 auto-req = "no"
+# These register the service like Fedora's macros %systemd_user_post, %systemd_user_preun and
+# %systemd_user_postun_with_restart. The presets of the distribution decide whether it is enabled.
+post_install_script = """
+if [ $1 -eq 1 ] && [ -x /usr/lib/systemd/systemd-update-helper ]; then
+    /usr/lib/systemd/systemd-update-helper install-user-units koondsp-daemon.service || :
+fi
+"""
+pre_uninstall_script = """
+if [ $1 -eq 0 ] && [ -x /usr/lib/systemd/systemd-update-helper ]; then
+    /usr/lib/systemd/systemd-update-helper remove-user-units koondsp-daemon.service || :
+fi
+"""
+post_uninstall_script = """
+if [ $1 -ge 1 ] && [ -x /usr/lib/systemd/systemd-update-helper ]; then
+    /usr/lib/systemd/systemd-update-helper mark-restart-user-units koondsp-daemon.service || :
+fi
+"""
 assets = [
     { source = "target/release/koondsp-daemon", dest = "/usr/bin/koondsp-daemon", mode = "755" },
     { source = "target/release/koondsp-ui", dest = "/usr/bin/koondsp-ui", mode = "755" },
-    { source = "../../packaging/koondsp-daemon.service", dest = "/usr/lib/systemd/user/koondsp-daemon.service", mode = "644" },
+    { source = "../../packaging/systemd/koondsp-daemon.service", dest = "/usr/lib/systemd/user/koondsp-daemon.service", mode = "644" },
     { source = "../../packaging/io.github.egehansimarikk.koondsp.desktop", dest = "/usr/share/applications/io.github.egehansimarikk.koondsp.desktop", mode = "644" },
     { source = "../../packaging/io.github.egehansimarikk.koondsp.metainfo.xml", dest = "/usr/share/metainfo/io.github.egehansimarikk.koondsp.metainfo.xml", mode = "644" },
     { source = "../../assets/icons/io.github.egehansimarikk.koondsp.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.egehansimarikk.koondsp.svg", mode = "644" },

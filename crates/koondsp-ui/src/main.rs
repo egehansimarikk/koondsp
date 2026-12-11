@@ -2,7 +2,9 @@
 //! Desktop interface of Kōon DSP.
 
 mod app;
+mod autostart;
 mod daemon;
+mod engine;
 mod graphic;
 mod instance;
 mod meter;
@@ -20,7 +22,7 @@ mod generated {
 }
 use generated::*;
 
-use std::{env, error::Error};
+use std::{env, error::Error, sync::Arc};
 
 use slint::ComponentHandle;
 
@@ -49,6 +51,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    let autostart = Arc::new(autostart::Autostart::default());
+    // Ends the engine, if it started one, at the end of this function.
+    let engine = koondsp_ipc::socket_path().and_then(|socket| {
+        let autostart = Arc::clone(&autostart);
+        let program = autostart::daemon_path().ok()?;
+        let is_needed = move || autostart.needs_child();
+        Some(engine::Engine::start(program, socket, is_needed))
+    });
+
     let ui = AppWindow::new()?;
     // Must match the .desktop file, so that Wayland compositors can find the icon.
     // Only possible once the first component has selected a platform.
@@ -59,6 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(daemon::Link::start(koondsp_ipc::socket_path())),
     );
     app.attach_tray(tray::start(commands), received);
+    app.attach_autostart(autostart, engine.as_ref().map(engine::Engine::status));
     ui.show()?;
     // Goes on while the window is hidden.
     slint::run_event_loop_until_quit()?;

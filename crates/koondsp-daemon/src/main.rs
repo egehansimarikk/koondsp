@@ -8,6 +8,7 @@
 //! * One thread accepts clients, and each client has a thread ([`server`]).
 //! * One thread writes changed settings to disk with a short delay.
 //! * One thread waits for termination signals.
+//! * With `--attached`, one thread waits for the process that started this one to end.
 
 mod audio;
 mod server;
@@ -15,8 +16,8 @@ mod session;
 mod store;
 
 use std::{
-    env,
-    path::PathBuf,
+    env, io,
+    path::{Path, PathBuf},
     process::{self, ExitCode},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
@@ -34,20 +35,22 @@ use store::Store;
 const SAVE_INTERVAL: Duration = Duration::from_millis(500);
 
 fn main() -> ExitCode {
-    match env::args().nth(1).as_deref() {
-        None => {}
+    let is_attached = match env::args().nth(1).as_deref() {
+        None => false,
+        Some("--attached") => true,
         Some("--version" | "-V") => {
             println!("koondsp-daemon {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         Some(other) => {
             eprintln!("koondsp-daemon: unknown argument \"{other}\"");
-            eprintln!("usage: koondsp-daemon [--version]");
+            eprintln!("usage: koondsp-daemon [--attached | --version]");
+            eprintln!("  --attached  end as soon as standard input is closed");
             return ExitCode::from(2);
         }
-    }
+    };
 
-    match run() {
+    match run(is_attached) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("koondsp-daemon: {e}");
@@ -56,7 +59,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run(is_attached: bool) -> Result<(), Box<dyn std::error::Error>> {
     let socket = koondsp_ipc::socket_path().ok_or("XDG_RUNTIME_DIR is not set")?;
     let config = config_dir().ok_or("neither XDG_CONFIG_HOME nor HOME is set")?;
     let (store, persistent) = Store::open(config)?;
@@ -76,16 +79,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let mut signals = Signals::new([SIGTERM, SIGINT])?;
-    let terminating = Arc::clone(&session);
+    let terminating = (Arc::clone(&session), socket.clone());
     thread::spawn(move || {
         if signals.forever().next().is_some() {
-            save(&terminating);
-            let _ = std::fs::remove_file(socket);
-            process::exit(0);
+            terminate(&terminating.0, &terminating.1);
         }
     });
+    if is_attached {
+        // The other end closes in every case, even if the interface crashes.
+        let terminating = Arc::clone(&session);
+        thread::spawn(move || {
+            let _ = io::copy(&mut io::stdin(), &mut io::sink());
+            terminate(&terminating, &socket);
+        });
+    }
 
     audio::run(&session)
+}
+
+fn terminate(session: &Mutex<Session>, socket: &Path) -> ! {
+    save(session);
+    let _ = std::fs::remove_file(socket);
+    process::exit(0)
 }
 
 fn save(session: &Mutex<Session>) {

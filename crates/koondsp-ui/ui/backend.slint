@@ -63,6 +63,7 @@ export enum Notice {
     invalid-name,
     profile-missing,
     service-error,
+    autostart-failed,
 }
 
 export enum Dialog { none, save-as, rename, delete, discard, delete-impulse }
@@ -254,6 +255,13 @@ export global Backend {
     // Whether the desktop shows tray icons
     in property <bool> tray-available;
     callback set-close-to-tray(enabled: bool);
+    // Whether the engine ends together with this application
+    in property <bool> engine-is-child;
+    // Whether the engine starts on login
+    in property <bool> autostart;
+    // Whether that is known and can be changed now
+    in property <bool> autostart-ready;
+    callback set-autostart(enabled: bool);
 
     // Snackbar
     in-out property <Notice> notice: Notice.none;

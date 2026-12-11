@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Runs the interface together with the daemon. If a daemon is already running, the bundled one
-# exits by itself and the interface uses the existing one.
+# Runs the interface, which starts the bundled engine unless one is running already.
+# With --daemon, runs only the engine. That is what the autostart entry uses.
 here=$(dirname "$(readlink -f "$0")")
-"$here/usr/bin/koondsp-daemon" &
-daemon=$!
-trap 'kill "$daemon" 2>/dev/null' EXIT
-"$here/usr/bin/koondsp-ui" "$@"
+if [ "$1" = --daemon ]; then
+    shift
+    exec "$here/usr/bin/koondsp-daemon" "$@"
+fi
+exec "$here/usr/bin/koondsp-ui" "$@"

@@ -47,6 +47,9 @@ pub struct Settings {
     pub language: Language,
     /// Whether closing the window leaves the application running in the system tray.
     pub close_to_tray: bool,
+    /// Whether the desktop portal was asked to start the engine on login. It cannot be asked
+    /// for that later. Only used inside Flatpak.
+    pub portal_autostart: bool,
 }
 
 impl Default for Settings {
@@ -56,6 +59,7 @@ impl Default for Settings {
             accent: None,
             language: Language::from_environment(),
             close_to_tray: true,
+            portal_autostart: false,
         }
     }
 }
@@ -89,11 +93,15 @@ impl Settings {
 }
 
 fn path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("koondsp/ui.toml"))
+}
+
+/// The directory for the settings of all applications.
+pub fn config_dir() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| env::home_dir().map(|home| home.join(".config")))
-        .map(|dir| dir.join("koondsp/ui.toml"))
 }
 
 #[cfg(test)]
@@ -107,6 +115,7 @@ mod tests {
             accent: Accent::parse("#12AB9f"),
             language: Language::Turkish,
             close_to_tray: false,
+            portal_autostart: true,
         };
         let text = toml::to_string(&settings).unwrap();
         assert!(text.contains("accent = \"#12ab9f\""), "{text}");
