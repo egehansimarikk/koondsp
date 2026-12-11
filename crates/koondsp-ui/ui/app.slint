@@ -10,81 +10,154 @@ import { EffectsPage } from "effects.slint";
 
 export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, TrayTexts }
 
-component ProfileBar inherits Card {
-    height: 56px;
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 8px;
-        Label { text: @tr("Profile"); color: Theme.scheme.on-surface-variant; }
-        VerticalLayout {
-            alignment: center;
-            Dropdown {
-                width: 220px;
-                label: @tr("Profile");
-                placeholder: @tr("No profile");
-                options: Backend.profiles;
-                current: Backend.profile;
-                enabled: Backend.daemon-connected && Backend.profiles.length > 0;
-                selected(i) => { Backend.select-profile(i); }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            Button {
-                text: Backend.profile < 0 ? @tr("Save…") : @tr("Save");
-                icon: @image-url("icons/save.svg");
-                enabled: Backend.daemon-connected && (Backend.profile < 0 || Backend.profile-modified);
-                clicked => { Backend.save-profile(); }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            IconButton {
-                icon: @image-url("icons/add.svg");
-                label: @tr("Save as new profile");
+// Factory presets, each one click away. Scrolls sideways if there is not enough room.
+component PresetStrip inherits HorizontalLayout {
+    spacing: 4px;
+    function scroll(distance: length) {
+        strip.content-x = clamp(strip.content-x + distance, min(0px, strip.width - strip.content-width), 0px);
+    }
+
+    IconButton {
+        icon: @image-url("icons/back.svg");
+        label: @tr("Previous presets");
+        enabled: strip.content-x < 0px;
+        clicked => { root.scroll(strip.width * 0.8); }
+    }
+    strip := Flickable {
+        horizontal-stretch: 1;
+        min-width: 100px;
+        content-width: pills.preferred-width;
+        content-height: self.height;
+        // Keeps the end of the row at the edge when the room grows.
+        changed width => { root.scroll(0px); }
+        changed content-width => { root.scroll(0px); }
+        animate content-x { duration: Theme.motion; easing: ease-out; }
+        pills := HorizontalLayout {
+            // Leaves room for the focus rings.
+            padding: 4px;
+            spacing: 8px;
+            alignment: start;
+            for preset[i] in Backend.factory-presets: Chip {
+                text: preset;
+                selected: Backend.profile == Backend.own-profile-count + i;
                 enabled: Backend.daemon-connected;
-                clicked => { Backend.dialog = Dialog.save-as; }
+                clicked => { Backend.select-profile(Backend.own-profile-count + i); }
             }
         }
-        VerticalLayout {
-            alignment: center;
-            IconButton {
-                icon: @image-url("icons/rename.svg");
-                label: @tr("Rename profile");
-                enabled: Backend.daemon-connected && Backend.profile >= 0;
-                clicked => { Backend.dialog = Dialog.rename; }
-            }
+    }
+    IconButton {
+        icon: @image-url("icons/forward.svg");
+        label: @tr("More presets");
+        enabled: strip.content-x > strip.width - strip.content-width;
+        clicked => { root.scroll(strip.width * -0.8); }
+    }
+    Rectangle { width: 4px; }
+    if Backend.profile-is-factory && Backend.profile-modified: Button {
+        text: @tr("Save copy as user profile");
+        icon: @image-url("icons/save.svg");
+        enabled: Backend.daemon-connected;
+        clicked => { Backend.save-profile(); }
+    }
+    Button {
+        text: @tr("Reset to flat");
+        icon: @image-url("icons/reset.svg");
+        style: ButtonStyle.text;
+        enabled: Backend.daemon-connected && (!Backend.profile-is-flat || Backend.profile-modified);
+        clicked => { Backend.reset-to-flat(); }
+    }
+}
+
+component ProfileRow inherits HorizontalLayout {
+    padding-left: 16px;
+    padding-right: 16px;
+    spacing: 8px;
+    Label { text: @tr("Profile"); color: Theme.scheme.on-surface-variant; }
+    VerticalLayout {
+        alignment: center;
+        Dropdown {
+            width: 220px;
+            label: @tr("Profile");
+            placeholder: @tr("No profile");
+            options: Backend.profiles;
+            split: Backend.own-profile-count;
+            first-heading: @tr("My profiles");
+            second-heading: @tr("Factory presets");
+            current: Backend.profile;
+            enabled: Backend.daemon-connected && Backend.profiles.length > 0;
+            selected(i) => { Backend.select-profile(i); }
         }
-        VerticalLayout {
-            alignment: center;
-            IconButton {
-                icon: @image-url("icons/delete.svg");
-                label: @tr("Delete profile");
-                enabled: Backend.daemon-connected && Backend.profile >= 0;
-                clicked => { Backend.dialog = Dialog.delete; }
-            }
+    }
+    // A factory preset can only be saved as a copy; see below.
+    if !Backend.profile-is-factory: VerticalLayout {
+        alignment: center;
+        Button {
+            text: Backend.profile < 0 ? @tr("Save…") : @tr("Save");
+            icon: @image-url("icons/save.svg");
+            enabled: Backend.daemon-connected && (Backend.profile < 0 || Backend.profile-modified);
+            clicked => { Backend.save-profile(); }
         }
-        Rectangle { horizontal-stretch: 1; }
-        if Backend.active-device != "": VerticalLayout {
-            alignment: center;
-            max-width: 280px;
-            Label { text: Backend.active-device; font-size: 13px; horizontal-alignment: right; }
-            Label {
-                text: Backend.active-device-assigned ? @tr("Always uses this profile") : @tr("Use this profile for this device");
-                color: Theme.scheme.on-surface-variant;
-                font-size: Theme.label;
-                horizontal-alignment: right;
-            }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: @image-url("icons/add.svg");
+            label: @tr("Save as new profile");
+            enabled: Backend.daemon-connected;
+            clicked => { Backend.dialog = Dialog.save-as; }
         }
-        if Backend.active-device != "": VerticalLayout {
-            alignment: center;
-            Switch {
-                label: @tr("Use this profile for this device");
-                checked: Backend.active-device-assigned;
-                enabled: Backend.active-device-assigned || Backend.profile >= 0;
-                toggled(on) => { Backend.set-active-device-assigned(on); }
-            }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: @image-url("icons/rename.svg");
+            label: @tr("Rename profile");
+            enabled: Backend.daemon-connected && Backend.profile >= 0 && !Backend.profile-is-factory;
+            clicked => { Backend.dialog = Dialog.rename; }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: @image-url("icons/delete.svg");
+            label: @tr("Delete profile");
+            enabled: Backend.daemon-connected && Backend.profile >= 0 && !Backend.profile-is-factory;
+            clicked => { Backend.dialog = Dialog.delete; }
+        }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    if Backend.active-device != "": VerticalLayout {
+        alignment: center;
+        max-width: 280px;
+        Label { text: Backend.active-device; font-size: 13px; horizontal-alignment: right; }
+        Label {
+            text: Backend.active-device-assigned ? @tr("Always uses this profile") : @tr("Use this profile for this device");
+            color: Theme.scheme.on-surface-variant;
+            font-size: Theme.label;
+            horizontal-alignment: right;
+        }
+    }
+    if Backend.active-device != "": VerticalLayout {
+        alignment: center;
+        Switch {
+            label: @tr("Use this profile for this device");
+            checked: Backend.active-device-assigned;
+            enabled: Backend.active-device-assigned || Backend.profile >= 0;
+            toggled(on) => { Backend.set-active-device-assigned(on); }
+        }
+    }
+}
+
+component ProfileBar inherits Card {
+    height: 96px;
+    VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
+        ProfileRow { height: 40px; }
+        PresetStrip {
+            height: 40px;
+            padding-left: 8px;
+            padding-right: 8px;
         }
     }
 }
@@ -197,7 +270,7 @@ component DialogLayer inherits Rectangle {
     }
     init => {
         if root.asks-name {
-            input.text = root.is-rename ? Backend.profile-name : "";
+            input.text = root.is-rename ? Backend.profile-name : Backend.suggested-profile-name;
             input.focus();
             input.select-all();
         } else {
@@ -370,7 +443,7 @@ component EqualizerPanel inherits HorizontalLayout {
                 }
             }
             Button {
-                text: @tr("Reset to flat");
+                text: @tr("Reset bands");
                 icon: @image-url("icons/reset.svg");
                 style: ButtonStyle.text;
                 clicked => { Backend.reset-bands(); }
@@ -795,6 +868,9 @@ component SettingsPage inherits ScrollView {
                             label: device.label;
                             placeholder: @tr("No own profile");
                             options: Backend.profiles;
+                            split: Backend.own-profile-count;
+                            first-heading: @tr("My profiles");
+                            second-heading: @tr("Factory presets");
                             current: device.profile;
                             enabled: Backend.profiles.length > 0;
                             selected(i) => { Backend.assign-profile(d, i); }
@@ -878,7 +954,7 @@ export component AppWindow inherits Window {
     preferred-width: 1180px;
     preferred-height: 800px;
     min-width: 1020px;
-    min-height: 660px;
+    min-height: 684px;
     background: Theme.scheme.surface;
 
     property <bool> dark: Theme.dark;

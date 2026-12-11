@@ -17,6 +17,7 @@ use koondsp_autoeq::{Alignment, Curve, Options, Target, aligned, deviation, solv
 use koondsp_core::{
     DEFAULT_SAMPLE_RATE, Effects, Filter, FilterKind, Preset, bass, crossfeed,
     eqapo::{self, ParseError},
+    factory,
     graphic::{Layout, MAX_GAIN_DB},
     import,
     response::{POINTS_PER_OCTAVE, auto_preamp_db, chain_response_db, log_grid, standard_grid},
@@ -253,6 +254,50 @@ impl Model {
         }
     }
 
+    /// Profiles as the interface lists them: the user's own, then the factory presets by id.
+    fn profiles(&self) -> Vec<String> {
+        let factory = factory::presets().iter().map(|f| f.id.clone());
+        self.daemon
+            .profiles
+            .iter()
+            .cloned()
+            .chain(factory)
+            .collect()
+    }
+
+    fn profile_name<'a>(&self, profile: &'a str) -> &'a str {
+        match factory::find(profile) {
+            Some(factory) => factory.name(self.settings.language.code()),
+            None => profile,
+        }
+    }
+
+    /// The profile in use, if it belongs to the user.
+    fn own_profile(&self) -> Option<&String> {
+        self.daemon
+            .profile
+            .as_ref()
+            .filter(|p| !factory::is_factory(p))
+    }
+
+    /// Name for a copy of the factory preset in use that is neither taken nor invalid.
+    fn suggested_name(&self) -> String {
+        let profile = self.daemon.profile.as_ref();
+        let Some(factory) = profile.and_then(|p| factory::find(p)) else {
+            return String::new();
+        };
+        let name = factory
+            .name(self.settings.language.code())
+            .replace('/', "-");
+        let mut candidate = name.clone();
+        let mut number = 2;
+        while self.daemon.profiles.contains(&candidate) {
+            candidate = format!("{name} ({number})");
+            number += 1;
+        }
+        candidate
+    }
+
     fn active_device(&self) -> Option<&koondsp_ipc::Device> {
         self.daemon.devices.iter().find(|d| d.active)
     }
@@ -296,12 +341,8 @@ impl Model {
 
 /// Ten octave-spaced bands without effect, as a starting point.
 fn flat_bands() -> Vec<Filter> {
-    [
-        31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16_000.0,
-    ]
-    .into_iter()
-    .map(|f| Filter::new(FilterKind::Peaking, f, 0.0, 1.41))
-    .collect()
+    let flat = factory::find(factory::FLAT).expect("the flat preset always exists");
+    flat.preset.filters.clone()
 }
 
 pub struct App {
@@ -518,6 +559,13 @@ impl App {
             is_connected: m.daemon.revision > 0,
             enabled: m.enabled,
             profiles: m.daemon.profiles.clone(),
+            factory: factory::presets()
+                .iter()
+                .map(|f| tray::FactoryEntry {
+                    id: f.id.clone(),
+                    name: m.profile_name(&f.id).into(),
+                })
+                .collect(),
             profile: m.daemon.profile.clone(),
             texts: tray::Texts {
                 show: texts.get_show().into(),
@@ -525,6 +573,7 @@ impl App {
                 enabled: texts.get_enabled().into(),
                 bypassed: texts.get_bypassed().into(),
                 profile: texts.get_profile().into(),
+                factory: texts.get_factory().into(),
                 quit: texts.get_quit().into(),
             },
         };
@@ -747,14 +796,16 @@ impl App {
     fn connect_profiles(self: &Rc<Self>, backend: &Backend<'_>) {
         let app = Rc::clone(self);
         backend.on_select_profile(move |i| {
-            let name = entry(&app.model.borrow().daemon.profiles, i).cloned();
+            let name = entry(&app.model.borrow().profiles(), i).cloned();
             if let Some(name) = name {
                 app.select_profile(&name);
             }
         });
         let app = Rc::clone(self);
+        backend.on_reset_to_flat(move || app.select_profile(factory::FLAT));
+        let app = Rc::clone(self);
         backend.on_save_profile(move || {
-            let profile = app.model.borrow().daemon.profile.clone();
+            let profile = app.model.borrow().own_profile().cloned();
             match profile {
                 Some(name) => app.save_profile(name),
                 None => app.show_dialog(Dialog::SaveAs),
@@ -783,10 +834,10 @@ impl App {
         let app = Rc::clone(self);
         backend.on_assign_profile(move |device, profile| {
             let request = {
-                let daemon = &app.model.borrow().daemon;
-                entry(&daemon.devices, device).map(|device| Request::AssignProfile {
+                let m = app.model.borrow();
+                entry(&m.daemon.devices, device).map(|device| Request::AssignProfile {
                     device: device.id.clone(),
-                    profile: entry(&daemon.profiles, profile).cloned(),
+                    profile: entry(&m.profiles(), profile).cloned(),
                 })
             };
             if let Some(request) = request {
@@ -821,7 +872,7 @@ impl App {
         let Some(ui) = self.ui.upgrade() else { return };
         let dialog = Backend::get(&ui).get_dialog();
         self.show_dialog(Dialog::None);
-        let current = self.model.borrow().daemon.profile.clone();
+        let current = self.model.borrow().own_profile().cloned();
         match (dialog, current) {
             (Dialog::SaveAs, _) => self.save_profile(text.to_owned()),
             (Dialog::Rename, Some(from)) if from != text => self.send(Request::RenameProfile {
@@ -1260,16 +1311,21 @@ impl App {
         let is_child = self.engine_is_child.borrow();
         backend.set_engine_is_child(is_child.as_ref().is_some_and(|c| c.load(Relaxed)));
 
+        // Replacing unchanged lists would close menus and disturb the keyboard focus.
+        let profiles_changed = m.daemon.profiles != state.profiles;
+        let devices_changed = profiles_changed || m.daemon.devices != state.devices;
+        let impulses_changed = m.daemon.impulses != state.impulses;
+        m.daemon = state;
+        let state = &m.daemon;
+        if profiles_changed {
+            show_profile_names(backend, m);
+        }
+        let profiles = m.profiles();
         let index = |name: &Option<String>| {
-            let position = |name| state.profiles.iter().position(|p| p == name);
+            let position = |name| profiles.iter().position(|p| p == name);
             name.as_ref().and_then(position).map_or(-1, |i| i as i32)
         };
-        // Replacing unchanged lists would close menus and disturb the keyboard focus.
-        if m.daemon.profiles != state.profiles {
-            let names: Vec<SharedString> = state.profiles.iter().map(Into::into).collect();
-            backend.set_profiles(names.as_slice().into());
-        }
-        if m.daemon.devices != state.devices || m.daemon.profiles != state.profiles {
+        if devices_changed {
             let devices: Vec<Device> = state
                 .devices
                 .iter()
@@ -1282,7 +1338,6 @@ impl App {
                 .collect();
             backend.set_devices(devices.as_slice().into());
         }
-        let impulses_changed = m.daemon.impulses != state.impulses;
         if impulses_changed {
             let names: Vec<SharedString> = state.impulses.iter().map(Into::into).collect();
             backend.set_impulses(names.as_slice().into());
@@ -1295,9 +1350,8 @@ impl App {
         });
         backend.set_impulse_info(impulse.unwrap_or_default());
         backend.set_profile(index(&state.profile));
-        backend.set_profile_name(state.profile.as_deref().unwrap_or_default().into());
         backend.set_profile_modified(state.modified);
-        m.daemon = state;
+        show_current_profile(backend, m);
         let active = m.active_device();
         backend.set_active_device(active.map(|d| d.label.as_str()).unwrap_or_default().into());
         backend.set_active_device_assigned(active.is_some_and(|d| d.profile.is_some()));
@@ -1355,6 +1409,11 @@ impl App {
             eprintln!("koondsp-ui: cannot switch language: {e}");
         }
         backend.set_close_to_tray(settings.close_to_tray);
+        {
+            let m = self.model.borrow();
+            show_profile_names(&backend, &m);
+            show_current_profile(&backend, &m);
+        }
         self.refresh_tray();
     }
 
@@ -1503,6 +1562,25 @@ impl App {
             eq: eq as f32,
         });
     }
+}
+
+/// Lists all profiles. Only necessary after one was added or removed, or in another language.
+fn show_profile_names(backend: &Backend<'_>, m: &Model) {
+    let profiles = m.profiles();
+    let names = profiles.iter().map(|p| m.profile_name(p).into());
+    let names: Vec<SharedString> = names.collect();
+    let own = m.daemon.profiles.len();
+    backend.set_profiles(names.as_slice().into());
+    backend.set_factory_presets(names[own..].into());
+    backend.set_own_profile_count(own as i32);
+}
+
+fn show_current_profile(backend: &Backend<'_>, m: &Model) {
+    let profile = m.daemon.profile.as_deref().unwrap_or_default();
+    backend.set_profile_name(m.profile_name(profile).into());
+    backend.set_profile_is_factory(factory::is_factory(profile));
+    backend.set_profile_is_flat(profile == factory::FLAT);
+    backend.set_suggested_profile_name(m.suggested_name().into());
 }
 
 fn refresh_effects(backend: &Backend<'_>, m: &Model) {
@@ -2033,6 +2111,98 @@ mod tests {
 
         t.backend().invoke_set_dsp_enabled(false);
         assert_eq!(t.request(), Request::SetEnabled { enabled: false });
+    }
+
+    #[test]
+    fn factory_presets_are_chosen_changed_and_copied() {
+        let mut t = Connected::new();
+        let backend = t.backend();
+        let vocal = factory::find("factory/vocal").unwrap();
+        let select = |name: &str| Request::SelectProfile { name: name.into() };
+        assert_eq!(backend.get_own_profile_count(), 2);
+        assert_eq!(backend.get_profiles().row_count(), 14);
+        assert_eq!(backend.get_factory_presets().row_count(), 12);
+
+        // One click on the bar is enough.
+        let find = |label: &str| ElementHandle::find_by_accessible_label(&t.ui, label).next();
+        // This one only becomes visible by scrolling.
+        assert!(find(vocal.name("en")).is_none());
+        let more = find("More presets").expect("there must be a button for scrolling");
+        more.invoke_accessible_default_action();
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+        let pill = find(vocal.name("en")).expect("the bar must show the preset");
+        pill.invoke_accessible_default_action();
+        assert_eq!(t.request(), select(&vocal.id));
+        t.state.profile = Some(vocal.id.clone());
+        t.state.preset = vocal.preset.clone();
+        t.report(1);
+        let backend = t.backend();
+        assert_eq!(backend.get_profile(), 2 + 4);
+        assert_eq!(backend.get_profile_name(), vocal.name("en"));
+        assert!(backend.get_profile_is_factory() && !backend.get_profile_is_flat());
+        // Curve and bands follow, and nothing is sent back.
+        assert_eq!(t.app.model.borrow().preset(), vocal.preset);
+        assert!(backend.get_auto_preamp() && !backend.get_eq_curve().is_empty());
+        assert_eq!(t.app.bands.row_count(), vocal.preset.filters.len());
+        assert!(t.requests.try_recv().is_err());
+
+        // The preset itself cannot be renamed or deleted, whatever the interface allows.
+        for dialog in [Dialog::Rename, Dialog::Delete] {
+            backend.set_dialog(dialog);
+            backend.invoke_confirm_dialog("x".into());
+            assert!(t.requests.try_recv().is_err());
+        }
+
+        // Changes can only be saved as a copy, whose suggested name is free.
+        t.state.modified = true;
+        t.state.profiles.push("Vocal & Podcast Clarity".into());
+        t.report(1);
+        t.backend().invoke_save_profile();
+        assert_eq!(t.backend().get_dialog(), Dialog::SaveAs);
+        assert_eq!(
+            t.backend().get_suggested_profile_name(),
+            "Vocal & Podcast Clarity (2)"
+        );
+        t.backend().invoke_confirm_dialog("Mine".into());
+        assert!(matches!(t.request(), Request::SaveProfile { name, .. } if name == "Mine"));
+
+        t.backend().invoke_reset_to_flat();
+        assert_eq!(t.backend().get_dialog(), Dialog::Discard);
+        t.backend().invoke_confirm_dialog("".into());
+        assert_eq!(t.request(), select(factory::FLAT));
+        t.backend().invoke_assign_profile(1, 3);
+        let assign = Request::AssignProfile {
+            device: "buds".into(),
+            profile: Some(factory::FLAT.into()),
+        };
+        assert_eq!(t.request(), assign);
+    }
+
+    #[test]
+    fn every_factory_preset_is_taken_over_unchanged() {
+        let mut t = Connected::new();
+        for factory in factory::presets() {
+            t.state.profile = Some(factory.id.clone());
+            t.state.preset = factory.preset.clone();
+            t.report(0);
+            let m = t.app.model.borrow();
+            assert_eq!(m.preset(), factory.preset, "{}", factory.id);
+            assert!(m.auto_preamp && !m.has_unsaved_work(), "{}", factory.id);
+            assert!(m.filters.len() <= MAX_BANDS);
+            // Names of copies must be valid file names.
+            assert!(!m.suggested_name().contains('/'));
+        }
+    }
+
+    #[test]
+    fn factory_presets_are_listed_before_the_engine_runs_and_translated() {
+        let (ui, _app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        let name = |i| backend.get_factory_presets().row_data(i).unwrap();
+        assert_eq!(name(2), "Bass Boost");
+        backend.invoke_set_language(1);
+        assert_eq!(name(2), "Bas Güçlendirme");
+        assert_eq!(backend.get_profiles().row_data(2).unwrap(), name(2));
     }
 
     #[test]

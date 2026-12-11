@@ -499,3 +499,21 @@ msgstr "Pencereyi gizle"
 
 msgid "Quit"
 msgstr "Çık"
+
+msgid "Factory presets"
+msgstr "Hazır ayarlar"
+
+msgid "My profiles"
+msgstr "Profillerim"
+
+msgid "Previous presets"
+msgstr "Önceki hazır ayarlar"
+
+msgid "More presets"
+msgstr "Diğer hazır ayarlar"
+
+msgid "Save copy as user profile"
+msgstr "Kopyasını profil olarak kaydet"
+
+msgid "Reset bands"
+msgstr "Bantları sıfırla"

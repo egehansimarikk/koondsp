@@ -411,6 +411,7 @@ export component Chip inherits Rectangle {
     in property <brush> sample: transparent;
     in property <bool> dashed;
     in property <bool> has-sample;
+    in property <bool> enabled: true;
     callback clicked;
 
     height: 32px;
@@ -421,15 +422,17 @@ export component Chip inherits Rectangle {
     border-color: Theme.scheme.outline-variant;
     background: root.selected ? Theme.scheme.secondary-container : transparent;
     animate background { duration: Theme.motion; }
+    opacity: root.enabled ? 1 : 0.38;
     accessible-role: button;
     accessible-label: root.text;
+    accessible-enabled: root.enabled;
     accessible-checkable: true;
     accessible-checked: root.selected;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if root.enabled { root.clicked(); } }
 
     StateLayer {
         border-radius: root.border-radius;
-        hovered: touch.has-hover;
+        hovered: touch.has-hover && root.enabled;
         pressed: touch.pressed;
         tint: Theme.scheme.on-surface;
     }
@@ -461,6 +464,7 @@ export component Chip inherits Rectangle {
         }
     }
     focus := FocusScope {
+        enabled: root.enabled;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " {
                 root.clicked();
@@ -469,6 +473,7 @@ export component Chip inherits Rectangle {
             return reject;
         }
         touch := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
             clicked => { root.clicked(); }
         }
@@ -531,9 +536,15 @@ export component Dropdown inherits Rectangle {
     in property <string> label;
     // Shown while `current` is not an option.
     in property <string> placeholder;
+    // Options from this index on form a second section. Both have a heading then.
+    in property <int> split: -1;
+    in property <string> first-heading;
+    in property <string> second-heading;
     in property <bool> enabled: true;
     callback selected(index: int);
 
+    property <length> list-height: root.options.length * 38px + 12px
+        + (root.split < 0 ? 0px : root.split == 0 ? 30px : 60px);
     property <bool> has-current: root.current >= 0 && root.current < root.options.length;
     property <string> shown: root.has-current ? root.options[root.current] : root.placeholder;
 
@@ -601,7 +612,7 @@ export component Dropdown inherits Rectangle {
         x: 0;
         y: root.height + 4px;
         width: root.width;
-        height: min(root.options.length * 38px + 12px, 316px);
+        height: min(root.list-height, 316px);
         Rectangle {
             background: Theme.scheme.surface-container-highest;
             border-radius: 12px;
@@ -609,25 +620,38 @@ export component Dropdown inherits Rectangle {
             border-color: Theme.scheme.outline-variant;
             clip: true;
             Flickable {
-                content-height: root.options.length * 38px + 12px;
+                content-height: root.list-height;
                 VerticalLayout {
                     padding: 6px;
-                    for option[i] in root.options: Rectangle {
-                        height: 38px;
-                        border-radius: 8px;
-                        background: i == root.current ? Theme.scheme.secondary-container : transparent;
-                        StateLayer {
-                            border-radius: 8px;
-                            hovered: item-touch.has-hover;
-                            pressed: item-touch.pressed;
-                            tint: Theme.scheme.on-surface;
-                        }
-                        HorizontalLayout {
+                    for option[i] in root.options: VerticalLayout {
+                        if root.split >= 0 && (i == 0 || i == root.split): HorizontalLayout {
+                            height: 30px;
                             padding-left: 10px;
                             padding-right: 10px;
-                            Label { text: option; }
+                            Label {
+                                text: i == root.split ? root.second-heading : root.first-heading;
+                                color: Theme.scheme.primary;
+                                font-size: Theme.label;
+                                font-weight: 600;
+                            }
                         }
-                        item-touch := TouchArea { clicked => { root.selected(i); } }
+                        Rectangle {
+                            height: 38px;
+                            border-radius: 8px;
+                            background: i == root.current ? Theme.scheme.secondary-container : transparent;
+                            StateLayer {
+                                border-radius: 8px;
+                                hovered: item-touch.has-hover;
+                                pressed: item-touch.pressed;
+                                tint: Theme.scheme.on-surface;
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Label { text: option; }
+                            }
+                            item-touch := TouchArea { clicked => { root.selected(i); } }
+                        }
                     }
                 }
             }

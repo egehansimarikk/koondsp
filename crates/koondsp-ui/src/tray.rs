@@ -41,8 +41,25 @@ pub struct State {
     pub is_connected: bool,
     pub enabled: bool,
     pub profiles: Vec<String>,
+    pub factory: Vec<FactoryEntry>,
+    /// Name of a profile or id of a factory preset.
     pub profile: Option<String>,
     pub texts: Texts,
+}
+
+impl State {
+    /// What to call the profile in use.
+    fn profile_name(&self) -> Option<&String> {
+        let profile = self.profile.as_ref()?;
+        let factory = self.factory.iter().find(|f| f.id == *profile);
+        Some(factory.map_or(profile, |f| &f.name))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FactoryEntry {
+    pub id: String,
+    pub name: String,
 }
 
 /// Texts in the language of the interface.
@@ -53,6 +70,7 @@ pub struct Texts {
     pub enabled: String,
     pub bypassed: String,
     pub profile: String,
+    pub factory: String,
     pub quit: String,
 }
 
@@ -125,7 +143,7 @@ impl Tray for Item {
     fn tool_tip(&self) -> ToolTip {
         let texts = &self.state.texts;
         let description = if self.state.enabled {
-            self.state.profile.as_ref().unwrap_or(&texts.enabled)
+            self.state.profile_name().unwrap_or(&texts.enabled)
         } else {
             &texts.bypassed
         };
@@ -156,11 +174,50 @@ impl Tray for Item {
             is_connected,
             enabled,
             profiles,
+            factory,
             profile,
             texts,
         } = &self.state;
         let enabled = *enabled;
-        let current = profiles.iter().position(|p| Some(p) == profile.as_ref());
+        let group = |names: Vec<&String>, current: Option<usize>, select: fn(&mut Self, usize)| {
+            MenuItem::from(RadioGroup {
+                selected: current.unwrap_or(usize::MAX),
+                select: Box::new(select),
+                options: names
+                    .into_iter()
+                    .map(|name| RadioItem {
+                        label: escape_label(name),
+                        ..Default::default()
+                    })
+                    .collect(),
+            })
+        };
+        let mut choices = Vec::new();
+        if !profiles.is_empty() {
+            let current = profiles.iter().position(|p| Some(p) == profile.as_ref());
+            choices.push(group(profiles.iter().collect(), current, |item, index| {
+                if let Some(name) = item.state.profiles.get(index) {
+                    item.send(Command::SelectProfile(name.clone()));
+                }
+            }));
+            choices.push(MenuItem::Separator);
+        }
+        // Serves as a heading.
+        choices.push(
+            StandardItem {
+                label: escape_label(&texts.factory),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
+        );
+        let current = factory.iter().position(|f| Some(&f.id) == profile.as_ref());
+        let names = factory.iter().map(|f| &f.name).collect();
+        choices.push(group(names, current, |item, index| {
+            if let Some(factory) = item.state.factory.get(index) {
+                item.send(Command::SelectProfile(factory.id.clone()));
+            }
+        }));
         vec![
             StandardItem {
                 label: escape_label(if *is_window_visible {
@@ -185,25 +242,8 @@ impl Tray for Item {
             .into(),
             SubMenu {
                 label: escape_label(&texts.profile),
-                enabled: *is_connected && !profiles.is_empty(),
-                submenu: vec![
-                    RadioGroup {
-                        selected: current.unwrap_or(usize::MAX),
-                        select: Box::new(|item: &mut Self, index| {
-                            if let Some(name) = item.state.profiles.get(index) {
-                                item.send(Command::SelectProfile(name.clone()));
-                            }
-                        }),
-                        options: profiles
-                            .iter()
-                            .map(|name| RadioItem {
-                                label: escape_label(name),
-                                ..Default::default()
-                            })
-                            .collect(),
-                    }
-                    .into(),
-                ],
+                enabled: *is_connected,
+                submenu: choices,
                 ..Default::default()
             }
             .into(),
@@ -278,6 +318,10 @@ mod tests {
             is_connected: true,
             enabled: true,
             profiles: vec!["A".into(), "Studio_IEM".into()],
+            factory: vec![FactoryEntry {
+                id: "factory/rock".into(),
+                name: "Rock & Metal".into(),
+            }],
             profile: Some("Studio_IEM".into()),
             texts: Texts {
                 show: "Show".into(),
@@ -311,6 +355,13 @@ mod tests {
         assert_eq!(group.options[1].label, "Studio__IEM");
         (group.select)(&mut item, 0);
         (group.select)(&mut item, 7);
+        let MenuItem::RadioGroup(group) = &profiles.submenu[3] else {
+            panic!("{profiles:?}");
+        };
+        assert_eq!(group.selected, usize::MAX);
+        assert_eq!(group.options[0].label, "Rock & Metal");
+        (group.select)(&mut item, 0);
+        (group.select)(&mut item, 1);
         let MenuItem::Standard(quit) = &menu[5] else {
             panic!("{menu:?}");
         };
@@ -321,6 +372,7 @@ mod tests {
             Command::ToggleWindow,
             Command::SetEnabled(false),
             Command::SelectProfile("A".into()),
+            Command::SelectProfile("factory/rock".into()),
             Command::Quit,
             Command::ToggleWindow,
         ];
@@ -328,6 +380,21 @@ mod tests {
             assert_eq!(commands.try_recv().unwrap(), command);
         }
         assert!(commands.is_empty());
+    }
+
+    #[test]
+    fn factory_presets_can_be_chosen_before_any_profile_exists() {
+        let (item, _commands) = item(State {
+            profiles: Vec::new(),
+            profile: Some("factory/rock".into()),
+            ..state()
+        });
+        let MenuItem::SubMenu(profiles) = &item.menu()[3] else {
+            panic!("no profiles");
+        };
+        assert!(profiles.enabled && profiles.submenu.len() == 2);
+        assert!(matches!(&profiles.submenu[1], MenuItem::RadioGroup(g) if g.selected == 0));
+        assert_eq!(item.tool_tip().description, "Rock &amp; Metal");
     }
 
     #[test]

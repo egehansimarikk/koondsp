@@ -195,7 +195,7 @@ export component GraphicPage inherits Card {
             }
             IconButton {
                 icon: @image-url("icons/reset.svg");
-                label: @tr("Reset to flat");
+                label: @tr("Reset bands");
                 enabled: Backend.graphic-enabled;
                 clicked => { Backend.reset-graphic(); }
             }

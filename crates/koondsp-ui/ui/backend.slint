@@ -170,11 +170,18 @@ export global Backend {
     callback set-crossfeed-feed(feed: float);
 
     // Profiles
+    // The user's own profiles, followed by the factory presets
     in property <[string]> profiles;
+    in property <int> own-profile-count;
+    in property <[string]> factory-presets;
     // Index into `profiles`, or -1
     in property <int> profile: -1;
     in property <string> profile-name;
     in property <bool> profile-modified;
+    in property <bool> profile-is-factory;
+    in property <bool> profile-is-flat;
+    // For a copy of the factory preset in use
+    in property <string> suggested-profile-name;
     in property <[Device]> devices;
     in property <string> active-device;
     // Whether the active device has its own profile
@@ -182,6 +189,8 @@ export global Backend {
     in-out property <Dialog> dialog: Dialog.none;
     callback select-profile(index: int);
     callback save-profile();
+    // Selects the factory preset without effect.
+    callback reset-to-flat();
     // The dialog was confirmed. The text is used by those that ask for a name.
     callback confirm-dialog(text: string);
     pure callback profile-exists(name: string) -> bool;
@@ -276,5 +285,6 @@ export global TrayTexts {
     out property <string> enabled: @tr("DSP on");
     out property <string> bypassed: @tr("Bypassed");
     out property <string> profile: @tr("Profile");
+    out property <string> factory: @tr("Factory presets");
     out property <string> quit: @tr("Quit");
 }

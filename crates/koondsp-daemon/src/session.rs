@@ -419,7 +419,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use koondsp_core::{Filter, FilterKind};
+    use koondsp_core::{Filter, FilterKind, factory};
     use tempfile::TempDir;
 
     const JACK: &str = "alsa#headphones";
@@ -712,6 +712,42 @@ mod tests {
         // Profiles without effects stay as they were in earlier versions.
         let text = std::fs::read_to_string(dir.path().join("profiles/A.toml")).unwrap();
         assert!(!text.contains("effects"), "{text}");
+    }
+
+    #[test]
+    fn factory_presets_are_selected_changed_and_copied_like_profiles() {
+        const BASS: &str = "factory/bass-boost";
+        let bass = &factory::find(BASS).unwrap().preset;
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = open(&dir);
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        // Nothing has been saved yet.
+        let st = ask(&mut s, select(BASS));
+        assert_eq!((&st.preset, st.profile.as_deref()), (bass, Some(BASS)));
+        assert!(!st.modified && st.profiles.is_empty());
+        assert!(ask(&mut s, Request::SetPreset { preset: sound(3.0) }).modified);
+        assign(&mut s, BUDS, Some("factory/vocal"));
+        s.save().unwrap();
+
+        // Both survive a restart, and the original is still there.
+        let mut s = open(&dir);
+        let st = state(&mut s);
+        assert_eq!(
+            (&st.preset, st.profile.as_deref()),
+            (&sound(3.0), Some(BASS))
+        );
+        assert!(st.modified);
+        let copy = Request::SaveProfile {
+            name: "My bass".into(),
+            preset: st.preset,
+            replace: false,
+        };
+        let st = ask(&mut s, copy);
+        assert_eq!(st.profile.as_deref(), Some("My bass"));
+        assert_eq!(st.profiles, ["My bass"]);
+        assert_eq!(&ask(&mut s, select(BASS)).preset, bass);
+        plug(&mut s, &[BUDS], Some(BUDS));
+        assert_eq!(state(&mut s).profile.as_deref(), Some("factory/vocal"));
     }
 
     #[test]

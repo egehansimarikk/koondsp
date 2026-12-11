@@ -5,9 +5,12 @@
 
 use std::{error::Error, fs::File, path::Path, rc::Rc, time::Duration};
 
-use koondsp_core::{Preset as Sound, graphic::Layout};
+use koondsp_core::{Preset as Sound, factory, graphic::Layout};
 use koondsp_ipc::{AudioStatus, Device, Impulse, Meters, State};
-use slint::{ComponentHandle, Global, Timer};
+use slint::{
+    ComponentHandle, Global, LogicalPosition, Timer,
+    platform::{PointerEventButton, WindowEvent},
+};
 
 use crate::{
     AppWindow, Backend, Dialog,
@@ -84,13 +87,28 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
     }
 
     // The smallest window, in the language with the longer words.
-    ui.window().set_size(slint::LogicalSize::new(1020.0, 660.0));
+    ui.window().set_size(slint::LogicalSize::new(1020.0, 684.0));
     backend.invoke_set_theme(0);
     backend.invoke_set_graphic_enabled(true);
     for (page, name) in PAGES.iter().enumerate() {
         ui.set_page(page as i32);
         settle().await;
         save(ui, &dir.join(format!("{name}-small.png")))?;
+    }
+
+    // A factory preset with changes, and the list of all profiles.
+    for (language, code) in ["en", "tr"].iter().enumerate() {
+        backend.invoke_set_language(language as i32);
+        show_factory_preset(app);
+        for (page, name) in PAGES.iter().enumerate().take(2) {
+            ui.set_page(page as i32);
+            settle().await;
+            save(ui, &dir.join(format!("{name}-factory-{code}.png")))?;
+        }
+        click(ui, LogicalPosition::new(300.0, 108.0));
+        settle().await;
+        save(ui, &dir.join(format!("profiles-{code}.png")))?;
+        click(ui, LogicalPosition::new(600.0, 20.0));
     }
     Ok(())
 }
@@ -103,8 +121,44 @@ fn save(ui: &AppWindow, file: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn click(ui: &AppWindow, position: LogicalPosition) {
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+}
+
+fn show_factory_preset(app: &App) {
+    let factory = &factory::presets()[1];
+    let state = State {
+        profile: Some(factory.id.clone()),
+        preset: factory.preset.clone(),
+        ..example(app)
+    };
+    app.handle_daemon_event(Event::State {
+        state: Box::new(state),
+        handled: 0,
+    });
+}
+
 /// Stands in for a daemon.
 fn show_example(app: &App) {
+    app.handle_command(Command::TrayAvailable(true));
+    app.handle_daemon_event(Event::State {
+        state: Box::new(example(app)),
+        handled: 0,
+    });
+    app.handle_daemon_event(Event::Meters(Meters {
+        input: [0.35, 0.3],
+        output: [0.22, 0.19],
+    }));
+}
+
+fn example(app: &App) -> State {
     let device = |label: &str, connected, active, profile: Option<&str>| Device {
         id: label.into(),
         label: label.into(),
@@ -112,7 +166,7 @@ fn show_example(app: &App) {
         active,
         profile: profile.map(Into::into),
     };
-    let state = State {
+    State {
         revision: 1,
         version: env!("CARGO_PKG_VERSION").into(),
         audio: AudioStatus::Running,
@@ -133,16 +187,7 @@ fn show_example(app: &App) {
             seconds: 1.84,
             is_shortened: false,
         }),
-    };
-    app.handle_command(Command::TrayAvailable(true));
-    app.handle_daemon_event(Event::State {
-        state: Box::new(state),
-        handled: 0,
-    });
-    app.handle_daemon_event(Event::Meters(Meters {
-        input: [0.35, 0.3],
-        output: [0.22, 0.19],
-    }));
+    }
 }
 
 /// Turns effects on, without changing the predicted response on the AutoEQ page.

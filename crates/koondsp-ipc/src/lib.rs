@@ -34,7 +34,8 @@ pub enum Request {
         preset: Preset,
     },
     /// Uses a profile for the current device if that has its own, otherwise for all devices
-    /// without one.
+    /// without one. Here and in [`Request::AssignProfile`], the id of a factory preset is a valid
+    /// name as well; see [`koondsp_core::factory`].
     SelectProfile {
         name: String,
     },
@@ -123,6 +124,7 @@ pub struct State {
     pub profile: Option<String>,
     /// Whether the preset differs from what the profile contains.
     pub modified: bool,
+    /// Those that the user has saved. Factory presets are not listed.
     pub profiles: Vec<String>,
     pub devices: Vec<Device>,
     /// Names of all impulse responses in the collection.

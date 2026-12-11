@@ -24,6 +24,9 @@
   simply goes straight to the output.
 - **A profile for each output.** Plug in your headphones and their equalizer is active; switch back to
   the speakers and theirs returns. Headphone jack and built-in speakers count as separate outputs.
+- **Twelve factory presets** to start from, such as bass boost, vocal clarity, FPS gaming, natural
+  speaker stage and a night mode. One click switches to them, and you can save changes as a profile
+  of your own.
 - **Changes without clicks**, also while you drag a filter during playback.
 - **Limiter** that catches peaks above -0.1 dBFS. It looks 1.5 ms ahead, which is the only delay added.
 - **Input and output meters**, and a bypass switch for comparing.
@@ -40,8 +43,8 @@
 - **Crossfeed** in the manner of bs2b, with its Default, Chu Moy and Jan Meier settings or your own.
 - **Stereo width** from mono to 200 %. The mono sum always stays the same.
 - **Bass boost** that holds back by itself when the bass is already loud.
-- **Tray icon** for switching profiles and bypassing. Closing the window hides it there, which you can
-  turn off in the settings. Sound is processed whether the interface runs or not.
+- **Tray icon** for switching profiles and presets and for bypassing. Closing the window hides it
+  there, which you can turn off in the settings. Sound is processed whether the interface runs or not.
 - **Equalizer APO import and export**, including corner-frequency shelves, bandwidth in octaves and
   decimal commas. Lines that cannot be imported are counted and reported.
 - **JSON and CSV import** of filter lists with the usual names for type, frequency, gain and Q.

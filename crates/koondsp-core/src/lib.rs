@@ -11,6 +11,7 @@ pub mod crossfeed;
 pub mod effects;
 pub mod engine;
 pub mod eqapo;
+pub mod factory;
 pub mod graphic;
 pub mod import;
 pub mod impulse;

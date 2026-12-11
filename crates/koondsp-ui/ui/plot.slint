@@ -98,7 +98,7 @@ export component ResponsePlot inherits VerticalLayout {
             spacing: 4px;
             area := Rectangle {
                 vertical-stretch: 1;
-                min-height: 140px;
+                min-height: 120px;
                 clip: true;
                 border-radius: 8px;
                 changed width => { Backend.plot-resized(self.width, self.height); }

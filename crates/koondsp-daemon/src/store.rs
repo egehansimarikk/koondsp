@@ -9,7 +9,7 @@ use std::{
 };
 
 use koondsp_core::{
-    Preset,
+    Preset, factory,
     impulse::{Impulse, ImpulseError},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -110,7 +110,7 @@ impl Store {
         write(&self.dir.join("state.toml"), state)
     }
 
-    /// Profile names in alphabetical order.
+    /// Names of the profiles that the user has saved, in alphabetical order.
     pub fn profiles(&self) -> Result<Vec<String>, StoreError> {
         self.names("profiles", ".toml")
     }
@@ -130,7 +130,14 @@ impl Store {
         Ok(names)
     }
 
+    /// Loads a saved profile or a factory preset. The latter can be neither replaced, renamed nor
+    /// deleted, because their names are not valid as file names.
     pub fn load_profile(&self, name: &str) -> Result<Preset, StoreError> {
+        if factory::is_factory(name) {
+            return factory::find(name)
+                .map(|factory| factory.preset.clone())
+                .ok_or_else(|| StoreError::NotFound(name.to_owned()));
+        }
         let preset = read(&self.profile_path(name)?)?
             .ok_or_else(|| StoreError::NotFound(name.to_owned()))?;
         validate(&preset)?;
@@ -360,6 +367,32 @@ pub mod tests {
         ));
         assert!(matches!(
             store.delete_profile("blessing"),
+            Err(StoreError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn factory_presets_are_available_without_files_and_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = Store::open(dir.path().into()).unwrap();
+        // A profile of the user may have the same name as the one shown for a factory preset.
+        store.save_profile("Bass Boost", &preset(), false).unwrap();
+        for factory in factory::presets() {
+            let id = &factory.id;
+            assert_eq!(store.load_profile(id).unwrap(), factory.preset);
+            for result in [
+                store.save_profile(id, &preset(), true),
+                store.rename_profile(id, "x"),
+                store.rename_profile("Bass Boost", id),
+                store.delete_profile(id),
+            ] {
+                assert!(matches!(result, Err(StoreError::InvalidName(_))), "{id}");
+            }
+        }
+        assert_eq!(store.load_profile("Bass Boost").unwrap(), preset());
+        assert_eq!(store.profiles().unwrap(), ["Bass Boost"]);
+        assert!(matches!(
+            store.load_profile("factory/gone"),
             Err(StoreError::NotFound(_))
         ));
     }

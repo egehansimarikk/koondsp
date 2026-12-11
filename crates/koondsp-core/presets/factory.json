@@ -1,0 +1,161 @@
+[
+  {
+    "id": "factory/flat",
+    "name": { "en": "Flat / Reference", "tr": "Düz / Referans" },
+    "preset": {
+      "filters": [
+        { "kind": "peaking", "freq": 31.5, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 63, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 125, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 250, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 500, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 1000, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 2000, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 4000, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 8000, "gain_db": 0, "q": 1.41 },
+        { "kind": "peaking", "freq": 16000, "gain_db": 0, "q": 1.41 }
+      ]
+    }
+  },
+  {
+    "id": "factory/v-shape",
+    "name": { "en": "V-Shape / IEM Dynamic", "tr": "V-Tipi / Dinamik IEM" },
+    "preset": {
+      "filters": [
+        { "kind": "low_shelf", "freq": 70, "gain_db": 4.5, "q": 0.71 },
+        { "kind": "peaking", "freq": 250, "gain_db": -1.5, "q": 1.0 },
+        { "kind": "peaking", "freq": 1000, "gain_db": -1.0, "q": 0.8 },
+        { "kind": "peaking", "freq": 5500, "gain_db": -0.5, "q": 2.0 },
+        { "kind": "high_shelf", "freq": 9000, "gain_db": 4.0, "q": 0.71 }
+      ]
+    }
+  },
+  {
+    "id": "factory/bass-boost",
+    "name": { "en": "Bass Boost", "tr": "Bas Güçlendirme" },
+    "preset": {
+      "filters": [
+        { "kind": "low_shelf", "freq": 105, "gain_db": 5.0, "q": 0.71 },
+        { "kind": "peaking", "freq": 300, "gain_db": -1.0, "q": 1.0 }
+      ],
+      "effects": {
+        "bass": { "enabled": true, "freq": 60, "gain_db": 4.0, "q": 0.71 }
+      }
+    }
+  },
+  {
+    "id": "factory/sub-bass-phonk",
+    "name": { "en": "Sub-Bass & Phonk", "tr": "Derin Bas & Phonk" },
+    "preset": {
+      "filters": [
+        { "kind": "peaking", "freq": 52, "gain_db": 6.0, "q": 0.9 },
+        { "kind": "peaking", "freq": 150, "gain_db": -2.5, "q": 1.1 },
+        { "kind": "peaking", "freq": 320, "gain_db": -1.5, "q": 1.0 },
+        { "kind": "high_shelf", "freq": 9000, "gain_db": 1.5, "q": 0.71 }
+      ],
+      "effects": {
+        "bass": { "enabled": true, "freq": 55, "gain_db": 5.0, "q": 0.9 }
+      }
+    }
+  },
+  {
+    "id": "factory/vocal",
+    "name": { "en": "Vocal & Podcast Clarity", "tr": "Vokal ve Konuşma Netliği" },
+    "preset": {
+      "filters": [
+        { "kind": "high_pass", "freq": 80, "q": 0.71 },
+        { "kind": "peaking", "freq": 280, "gain_db": -2.0, "q": 1.0 },
+        { "kind": "peaking", "freq": 2500, "gain_db": 4.0, "q": 0.8 },
+        { "kind": "peaking", "freq": 7000, "gain_db": -1.5, "q": 2.5 }
+      ]
+    }
+  },
+  {
+    "id": "factory/fps",
+    "name": { "en": "FPS Gaming / Footsteps", "tr": "FPS Oyun / Ayak Sesi" },
+    "preset": {
+      "filters": [
+        { "kind": "high_pass", "freq": 60, "q": 0.71 },
+        { "kind": "low_shelf", "freq": 160, "gain_db": -3.0, "q": 0.71 },
+        { "kind": "peaking", "freq": 2800, "gain_db": 4.0, "q": 0.9 },
+        { "kind": "peaking", "freq": 5200, "gain_db": 2.5, "q": 1.2 }
+      ]
+    }
+  },
+  {
+    "id": "factory/speaker-stage",
+    "name": { "en": "Natural Speaker Stage", "tr": "Doğal Hoparlör Sahnesi" },
+    "preset": {
+      "filters": [
+        { "kind": "low_shelf", "freq": 100, "gain_db": 1.0, "q": 0.71 }
+      ],
+      "effects": {
+        "stereo": { "enabled": true, "width": 1.15 },
+        "crossfeed": { "enabled": true, "freq": 700, "feed_db": 4.5 }
+      }
+    }
+  },
+  {
+    "id": "factory/concert-hall",
+    "name": { "en": "Wide Concert Hall", "tr": "Geniş Konser Sahnesi" },
+    "preset": {
+      "filters": [
+        { "kind": "low_shelf", "freq": 200, "gain_db": 1.5, "q": 0.71 },
+        { "kind": "peaking", "freq": 3200, "gain_db": -1.0, "q": 0.8 },
+        { "kind": "high_shelf", "freq": 10000, "gain_db": 1.0, "q": 0.71 }
+      ],
+      "effects": {
+        "stereo": { "enabled": true, "width": 1.35 }
+      }
+    }
+  },
+  {
+    "id": "factory/acoustic-jazz",
+    "name": { "en": "Acoustic & Jazz", "tr": "Akustik ve Caz" },
+    "preset": {
+      "effects": {
+        "graphic": {
+          "enabled": true,
+          "layout": "octave",
+          "gains": [0.5, 1.0, 1.5, 2.0, 1.0, 0.0, 0.5, 1.0, 2.0, 2.5]
+        }
+      }
+    }
+  },
+  {
+    "id": "factory/rock-metal",
+    "name": { "en": "Rock & Metal", "tr": "Rock ve Metal" },
+    "preset": {
+      "effects": {
+        "graphic": {
+          "enabled": true,
+          "layout": "octave",
+          "gains": [1.5, 4.0, 2.0, -2.0, -1.5, 0.0, 2.0, 2.5, 1.0, 0.5]
+        }
+      }
+    }
+  },
+  {
+    "id": "factory/electronic",
+    "name": { "en": "Electronic / EDM", "tr": "Elektronik Müzik" },
+    "preset": {
+      "effects": {
+        "graphic": {
+          "enabled": true,
+          "layout": "octave",
+          "gains": [5.0, 4.5, 2.0, -0.5, -1.5, -1.0, 0.5, 2.0, 3.5, 4.5]
+        }
+      }
+    }
+  },
+  {
+    "id": "factory/late-night",
+    "name": { "en": "Late Night / Loudness", "tr": "Gece Modu" },
+    "preset": {
+      "filters": [
+        { "kind": "low_shelf", "freq": 110, "gain_db": 5.0, "q": 0.6 },
+        { "kind": "high_shelf", "freq": 8000, "gain_db": 3.0, "q": 0.6 }
+      ]
+    }
+  }
+]
