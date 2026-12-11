@@ -5,7 +5,7 @@ import { Theme } from "theme.slint";
 import { Backend } from "backend.slint";
 import { Chip, Label } from "widgets.slint";
 
-component Curve inherits Path {
+export component Curve inherits Path {
     // A viewbox equal to the element size makes path units logical pixels.
     viewbox-width: self.width / 1px;
     viewbox-height: self.height / 1px;

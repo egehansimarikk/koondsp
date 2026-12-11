@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The real-time signal chain: preamp, filters and limiter for one stereo stream.
+//! The real-time signal chain for one stereo stream: convolver, preamp, parametric and graphic
+//! equalizer, bass boost, stereo width, crossfeed and limiter.
 //!
 //! [`create`] returns two halves. [`Controls`] stays with the control threads, [`Engine`] moves to
 //! the audio thread. They share a triple buffer for parameters and a few atomics for the meters:
@@ -8,6 +9,11 @@
 //!
 //! New parameters take effect by crossfading from the old filter chain to the new one. That is
 //! free of clicks for every kind of change, including another filter type or number of filters.
+//! The convolver comes first because it needs to hear the same input before and after a change.
+//!
+//! Impulse responses are too large to be copied. The audio thread receives a reference, and
+//! [`Controls`] keeps another one for as long as the audio thread might use it, so that the memory
+//! is always freed on the control side.
 
 use std::{
     f64::consts::PI,
@@ -18,50 +24,112 @@ use std::{
 };
 
 use crate::{
+    bass::{self, BassBoost},
     biquad::{Biquad, Coefficients, Filter, FilterKind},
+    convolver::{Convolver, Kernel},
+    crossfeed::{self, Crossfeed},
+    graphic,
     limiter::{Limiter, db_to_gain},
     preset::Preset,
+    stereo,
 };
 
-/// Highest number of filters the engine runs. Further filters of a preset are ignored.
+/// Highest number of parametric filters the engine runs. Further filters of a preset are ignored.
 pub const MAX_FILTERS: usize = 32;
 
 const CROSSFADE_SECONDS: f64 = 0.02;
 
-/// Everything the audio thread needs to know, in one fixed-size value.
+/// Reference to an impulse response. Two are equal if they refer to the same one.
+#[derive(Debug, Clone)]
+struct KernelRef(Arc<Kernel>);
+
+impl PartialEq for KernelRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Up to `N` filters in one fixed-size value.
 #[derive(Debug, Clone, Copy, PartialEq)]
+struct Filters<const N: usize> {
+    filters: [Filter; N],
+    count: usize,
+}
+
+impl<const N: usize> Filters<N> {
+    const EMPTY: Self = Self {
+        filters: [Filter::new(FilterKind::Peaking, 1000.0, 0.0, 1.0); N],
+        count: 0,
+    };
+
+    fn new(filters: impl Iterator<Item = Filter>) -> Self {
+        let mut this = Self::EMPTY;
+        for (slot, filter) in this.filters.iter_mut().zip(filters) {
+            *slot = filter;
+            this.count += 1;
+        }
+        this
+    }
+
+    fn as_slice(&self) -> &[Filter] {
+        &self.filters[..self.count]
+    }
+}
+
+/// Everything the audio thread needs to know. Cloning it does not allocate.
+#[derive(Debug, Clone, PartialEq)]
 struct Parameters {
     enabled: bool,
     preamp_db: f64,
-    filters: [Filter; MAX_FILTERS],
-    count: usize,
+    equalizer: Filters<MAX_FILTERS>,
+    graphic: Filters<{ graphic::MAX_BANDS }>,
+    bass: Option<bass::Settings>,
+    convolver: Option<(KernelRef, f64)>,
+    width: Option<f64>,
+    crossfeed: Option<crossfeed::Settings>,
 }
 
 impl Parameters {
     const BYPASS: Self = Self {
         enabled: false,
         preamp_db: 0.0,
-        filters: [Filter::new(FilterKind::Peaking, 1000.0, 0.0, 1.0); MAX_FILTERS],
-        count: 0,
+        equalizer: Filters::EMPTY,
+        graphic: Filters::EMPTY,
+        bass: None,
+        convolver: None,
+        width: None,
+        crossfeed: None,
     };
 
-    fn new(preset: &Preset, enabled: bool) -> Self {
-        if !enabled {
+    fn new(preset: &Preset, kernel: Option<&Arc<Kernel>>, enabled: bool) -> Self {
+        // Nobody should pass on such a preset, but noise at full volume would be a bad answer.
+        if !enabled || !preset.is_valid() {
             return Self::BYPASS;
         }
-        let count = preset.filters.len().min(MAX_FILTERS);
-        let mut filters = Self::BYPASS.filters;
-        filters[..count].copy_from_slice(&preset.filters[..count]);
+        let effects = &preset.effects;
+        let graphic = Some(&effects.graphic).filter(|g| g.enabled);
+        let (low, high) = stereo::WIDTH_RANGE;
         Self {
             enabled: true,
-            preamp_db: if preset.preamp_db.is_finite() {
-                preset.preamp_db
-            } else {
-                0.0
-            },
-            filters,
-            count,
+            preamp_db: preset.preamp_db,
+            equalizer: Filters::new(preset.filters.iter().copied()),
+            graphic: Filters::new(graphic.into_iter().flat_map(|g| g.filters())),
+            bass: Some(effects.bass).filter(|b| b.enabled),
+            convolver: kernel
+                .filter(|_| effects.convolver.enabled)
+                .map(|k| (KernelRef(Arc::clone(k)), effects.convolver.gain_db)),
+            width: Some(effects.stereo)
+                .filter(|s| s.enabled)
+                .map(|s| s.width.clamp(low, high)),
+            crossfeed: Some(effects.crossfeed).filter(|c| c.enabled),
         }
+    }
+
+    /// The kernel, unless it was made for another sample rate. After a change of the rate, a
+    /// suitable one arrives a moment later.
+    fn kernel(&self, sample_rate: f64) -> Option<&Arc<Kernel>> {
+        let (KernelRef(kernel), _) = self.convolver.as_ref()?;
+        (f64::from(kernel.sample_rate()) == sample_rate).then_some(kernel)
     }
 }
 
@@ -101,6 +169,8 @@ pub fn create() -> (Controls, Engine) {
     let controls = Controls {
         parameters: input,
         peaks: Arc::clone(&peaks),
+        kernel: None,
+        kept: Vec::new(),
     };
     (controls, Engine::new(output, peaks))
 }
@@ -110,13 +180,30 @@ pub fn create() -> (Controls, Engine) {
 pub struct Controls {
     parameters: triple_buffer::Input<Parameters>,
     peaks: Arc<PeakTracker>,
+    kernel: Option<Arc<Kernel>>,
+    /// Every kernel that the audio thread may still refer to.
+    kept: Vec<Arc<Kernel>>,
 }
 
 impl Controls {
     /// Replaces preset and bypass state together. If the audio thread has not picked up an earlier
     /// change yet, that one is skipped.
     pub fn set(&mut self, preset: &Preset, enabled: bool) {
-        self.parameters.write(Parameters::new(preset, enabled));
+        let parameters = Parameters::new(preset, self.kernel.as_ref(), enabled);
+        self.parameters.write(parameters);
+        // A count of one means that only this list refers to the kernel.
+        self.kept.retain(|kernel| Arc::strong_count(kernel) > 1);
+    }
+
+    /// Chooses the impulse response that the next call of [`Self::set`] makes available to the
+    /// convolver. It must have been made for the sample rate the engine runs at.
+    pub fn set_kernel(&mut self, kernel: Option<Arc<Kernel>>) {
+        if let Some(kernel) = &kernel
+            && !self.kept.iter().any(|k| Arc::ptr_eq(k, kernel))
+        {
+            self.kept.push(Arc::clone(kernel));
+        }
+        self.kernel = kernel;
     }
 
     /// Returns the peaks since the last call and starts over.
@@ -126,41 +213,84 @@ impl Controls {
     }
 }
 
-/// Preamp and filters for both channels.
+/// Running filters for both channels.
+type Sections<const N: usize> = [[Biquad; 2]; N];
+
+fn sections<const N: usize>(filters: &Filters<N>, sample_rate: f64) -> Sections<N> {
+    let mut sections = [[Biquad::new(Coefficients::IDENTITY); 2]; N];
+    for (section, filter) in sections.iter_mut().zip(filters.as_slice()) {
+        *section = [Biquad::new(filter.coefficients(sample_rate)); 2];
+    }
+    sections
+}
+
+/// Continues from the filter memory of `previous` where a filter corresponds to the one before.
+/// Its output then starts close to where it would be had it always been running.
+fn continue_sections<const N: usize>(
+    (sections, filters): (&mut Sections<N>, &Filters<N>),
+    (old_sections, old_filters): (&Sections<N>, &Filters<N>),
+    sample_rate: f64,
+) {
+    let pairs = filters.as_slice().iter().zip(old_filters.as_slice());
+    for (i, (new, old)) in pairs.enumerate() {
+        if new.kind == old.kind && new.enabled == old.enabled {
+            sections[i] = old_sections[i];
+            for section in &mut sections[i] {
+                section.set_coefficients(new.coefficients(sample_rate));
+            }
+        }
+    }
+}
+
+/// Everything between convolver and limiter.
 #[derive(Debug, Clone)]
 struct Chain {
     parameters: Parameters,
     gain: f64,
-    sections: [[Biquad; 2]; MAX_FILTERS],
+    equalizer: Sections<MAX_FILTERS>,
+    graphic: Sections<{ graphic::MAX_BANDS }>,
+    bass: Option<BassBoost>,
+    crossfeed: Option<Crossfeed>,
 }
 
 impl Chain {
     fn new(parameters: Parameters, sample_rate: f64) -> Self {
-        let mut sections = [[Biquad::new(Coefficients::IDENTITY); 2]; MAX_FILTERS];
-        for (section, filter) in sections.iter_mut().zip(parameters.filters()) {
-            *section = [Biquad::new(filter.coefficients(sample_rate)); 2];
-        }
+        let convolver_db = match parameters.convolver {
+            Some((_, gain_db)) if parameters.kernel(sample_rate).is_some() => gain_db,
+            _ => 0.0,
+        };
         Self {
+            gain: db_to_gain(parameters.preamp_db + convolver_db),
+            equalizer: sections(&parameters.equalizer, sample_rate),
+            graphic: sections(&parameters.graphic, sample_rate),
+            bass: parameters.bass.map(|b| BassBoost::new(&b, sample_rate)),
+            crossfeed: parameters
+                .crossfeed
+                .map(|c| Crossfeed::new(&c, sample_rate)),
             parameters,
-            gain: db_to_gain(parameters.preamp_db),
-            sections,
         }
     }
 
-    /// Continues from the filter memory of `previous` where a filter corresponds to the one
-    /// before. Its output then starts close to where it would be had it always been running.
+    /// Like [`Self::new`], but goes on where `previous` is now.
     fn following(previous: &Self, parameters: Parameters, sample_rate: f64) -> Self {
         let mut chain = Self::new(parameters, sample_rate);
-        let both = parameters.count.min(previous.parameters.count);
-        for i in 0..both {
-            let (new, old) = (parameters.filters[i], previous.parameters.filters[i]);
-            if new.kind == old.kind && new.enabled == old.enabled {
-                for channel in 0..2 {
-                    let coefficients = new.coefficients(sample_rate);
-                    chain.sections[i][channel] = previous.sections[i][channel];
-                    chain.sections[i][channel].set_coefficients(coefficients);
-                }
-            }
+        continue_sections(
+            (&mut chain.equalizer, &chain.parameters.equalizer),
+            (&previous.equalizer, &previous.parameters.equalizer),
+            sample_rate,
+        );
+        continue_sections(
+            (&mut chain.graphic, &chain.parameters.graphic),
+            (&previous.graphic, &previous.parameters.graphic),
+            sample_rate,
+        );
+        if let (Some(new), Some(old), Some(settings)) =
+            (&mut chain.bass, &previous.bass, &chain.parameters.bass)
+        {
+            new.continue_from(old, sample_rate, settings);
+        }
+        if let (Some(new), Some(old)) = (&mut chain.crossfeed, &previous.crossfeed) {
+            new.continue_from(old);
         }
         chain
     }
@@ -168,23 +298,37 @@ impl Chain {
     #[inline]
     fn process(&mut self, frame: [f64; 2]) -> [f64; 2] {
         let [mut left, mut right] = frame.map(|x| x * self.gain);
-        for [l, r] in &mut self.sections[..self.parameters.count] {
+        let equalizer = &mut self.equalizer[..self.parameters.equalizer.count];
+        let graphic = &mut self.graphic[..self.parameters.graphic.count];
+        for [l, r] in equalizer.iter_mut().chain(graphic) {
             left = l.process(left);
             right = r.process(right);
         }
-        [left, right]
+        let mut frame = [left, right];
+        if let Some(bass) = &mut self.bass {
+            frame = bass.process(frame);
+        }
+        if let Some(width) = self.parameters.width {
+            frame = stereo::widen(frame, width);
+        }
+        if let Some(crossfeed) = &mut self.crossfeed {
+            frame = crossfeed.process(frame);
+        }
+        frame
     }
 
     fn flush_denormals(&mut self) {
-        for section in self.sections[..self.parameters.count].as_flattened_mut() {
+        let equalizer = &mut self.equalizer[..self.parameters.equalizer.count];
+        let graphic = &mut self.graphic[..self.parameters.graphic.count];
+        for section in equalizer.iter_mut().chain(graphic).flatten() {
             section.flush_denormals();
         }
-    }
-}
-
-impl Parameters {
-    fn filters(&self) -> &[Filter] {
-        &self.filters[..self.count]
+        if let Some(bass) = &mut self.bass {
+            bass.flush_denormals();
+        }
+        if let Some(crossfeed) = &mut self.crossfeed {
+            crossfeed.flush_denormals();
+        }
     }
 }
 
@@ -194,6 +338,9 @@ pub struct Engine {
     parameters: triple_buffer::Output<Parameters>,
     peaks: Arc<PeakTracker>,
     sample_rate: f64,
+    convolver: Convolver,
+    /// Parameters that wait until the convolver is ready for them.
+    pending: Option<Parameters>,
     current: Chain,
     /// Chain being faded in, while `fade_position` is below `fade_length`.
     next: Chain,
@@ -211,6 +358,8 @@ impl Engine {
             parameters,
             peaks,
             sample_rate,
+            convolver: Convolver::new(),
+            pending: None,
             current: chain.clone(),
             next: chain,
             fade_position: fade_length,
@@ -253,7 +402,11 @@ impl Engine {
 
     fn restart(&mut self, sample_rate: f64) {
         self.sample_rate = sample_rate;
-        self.current = Chain::new(*self.parameters.read(), sample_rate);
+        let parameters = self.parameters.read().clone();
+        self.convolver
+            .restart(parameters.kernel(sample_rate).map(Arc::clone));
+        self.pending = None;
+        self.current = Chain::new(parameters, sample_rate);
         self.fade_length = ((sample_rate * CROSSFADE_SECONDS) as usize).max(1);
         self.fade_position = self.fade_length;
         self.limiter = Limiter::new(sample_rate);
@@ -261,11 +414,22 @@ impl Engine {
 
     /// Changes that arrive during a fade wait for its end; only the latest one is kept.
     fn start_fade_if_changed(&mut self) {
-        if self.is_fading() || !self.parameters.updated() {
+        if self.is_fading() {
             return;
         }
-        let parameters = *self.parameters.read();
-        if parameters != self.current.parameters {
+        if self.pending.is_none() && self.parameters.updated() {
+            let parameters = self.parameters.read().clone();
+            if parameters != self.current.parameters {
+                let kernel = parameters.kernel(self.sample_rate);
+                if !self.convolver.uses(kernel) {
+                    self.convolver.prepare(kernel.map(Arc::clone));
+                }
+                self.pending = Some(parameters);
+            }
+        }
+        if self.convolver.is_ready()
+            && let Some(parameters) = self.pending.take()
+        {
             self.next = Chain::following(&self.current, parameters, self.sample_rate);
             self.fade_position = 0;
         }
@@ -277,10 +441,11 @@ impl Engine {
 
     #[inline]
     fn process_frame(&mut self, frame: [f64; 2]) -> [f32; 2] {
+        let (frame, next_frame) = self.convolver.process(frame);
         let mut output = self.current.process(frame);
         let mut limit = self.current.parameters.enabled;
         if self.is_fading() {
-            let next = self.next.process(frame);
+            let next = self.next.process(next_frame);
             limit |= self.next.parameters.enabled;
             self.fade_position += 1;
             let progress = self.fade_position as f64 / self.fade_length as f64;
@@ -290,6 +455,9 @@ impl Engine {
             }
             if !self.is_fading() {
                 std::mem::swap(&mut self.current, &mut self.next);
+                self.convolver.finish_switch();
+                // Lets the control side free the old kernel.
+                self.next.parameters.convolver = None;
             }
         }
         self.limiter.process(output, limit)
@@ -299,7 +467,12 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{limiter::CEILING_DB, response::chain_response_db};
+    use crate::{
+        graphic::{GraphicEq, Layout},
+        impulse::Impulse,
+        limiter::CEILING_DB,
+        response::chain_response_db,
+    };
     use std::{
         sync::atomic::{AtomicBool, Ordering},
         thread,
@@ -342,6 +515,7 @@ mod tests {
         let preset = Preset {
             preamp_db: -6.0,
             filters: vec![peaking(1000.0, 12.0)],
+            ..Preset::default()
         };
         controls.set(&preset, true);
         assert_ne!(run(&mut engine, &input)[delay..], input[..9600 - delay]);
@@ -359,6 +533,7 @@ mod tests {
                 peaking(2500.0, -4.0),
                 peaking(6000.0, 3.0),
             ],
+            ..Preset::default()
         };
         let (mut controls, mut engine) = create();
         controls.set(&preset, true);
@@ -381,14 +556,17 @@ mod tests {
             Preset {
                 preamp_db: -12.0,
                 filters: vec![peaking(200.0, 10.0), peaking(3000.0, -20.0)],
+                ..Preset::default()
             },
             Preset {
                 preamp_db: -3.0,
                 filters: vec![Filter::new(FilterKind::HighPass, 400.0, 0.0, 0.7)],
+                ..Preset::default()
             },
             Preset {
                 preamp_db: 0.0,
                 filters: vec![Filter::new(FilterKind::LowPass, 80.0, 0.0, 0.7); MAX_FILTERS],
+                ..Preset::default()
             },
         ];
         let (mut controls, mut engine) = create();
@@ -414,6 +592,7 @@ mod tests {
         let preset = Preset {
             preamp_db: 12.0,
             filters: vec![peaking(1000.0, 20.0)],
+            ..Preset::default()
         };
         controls.set(&preset, true);
         let output = run(&mut engine, &sine(1000.0, 1.0, 0, 48_000));
@@ -429,6 +608,7 @@ mod tests {
         let preset = Preset {
             preamp_db: 0.0,
             filters: vec![peaking(1000.0, 3.0)],
+            ..Preset::default()
         };
         controls.set(&preset, true);
         run(&mut engine, &[0.5, f32::NAN, f32::INFINITY, 0.5]);
@@ -453,6 +633,7 @@ mod tests {
         let preset = Preset {
             preamp_db: -6.0,
             filters: vec![],
+            ..Preset::default()
         };
         controls.set(&preset, true);
         for rate in [44_100.0, 96_000.0, 384_000.0] {
@@ -475,6 +656,7 @@ mod tests {
                 // Shelves at inaudibly low frequencies act as plain gain on the test signal.
                 preamp_db: -gain * 16.0,
                 filters: vec![Filter::new(FilterKind::HighShelf, 1.0, gain, 0.7); 16],
+                ..Preset::default()
             }
         };
         let writer = thread::spawn(move || {
@@ -491,9 +673,9 @@ mod tests {
             for chain in [&engine.current, &engine.next] {
                 let p = &chain.parameters;
                 if p.enabled {
-                    let gain = p.filters[0].gain_db;
-                    assert_eq!(p.count, 16);
-                    assert!(p.filters().iter().all(|f| f.gain_db == gain));
+                    let gain = p.equalizer.filters[0].gain_db;
+                    assert_eq!(p.equalizer.count, 16);
+                    assert!(p.equalizer.as_slice().iter().all(|f| f.gain_db == gain));
                     assert_eq!(p.preamp_db, -gain * 16.0);
                 }
             }
@@ -504,6 +686,136 @@ mod tests {
         let _controls = writer.join().unwrap();
         run(&mut engine, &[0.1; 4800]);
         run(&mut engine, &[0.1; 4800]);
-        assert_eq!(engine.current.parameters, Parameters::new(&preset(7), true));
+        assert_eq!(
+            engine.current.parameters,
+            Parameters::new(&preset(7), None, true)
+        );
+    }
+
+    fn impulse(seed: f64, length: usize) -> Impulse {
+        let taps = (0..length).map(|i| {
+            let decay = (-5.0 * i as f64 / length as f64).exp();
+            ((i as f64 * seed).sin() * decay * 0.2) as f32
+        });
+        Impulse::new(48_000, vec![taps.collect()]).unwrap()
+    }
+
+    fn all_effects() -> Preset {
+        let mut preset = Preset {
+            preamp_db: -14.0,
+            filters: vec![peaking(700.0, 4.0)],
+            ..Preset::default()
+        };
+        let effects = &mut preset.effects;
+        effects.graphic = GraphicEq {
+            enabled: true,
+            layout: Layout::ThirdOctave,
+            gains: (0..31).map(|i| f64::from(i % 5) - 2.0).collect(),
+        };
+        effects.bass.enabled = true;
+        effects.stereo.enabled = true;
+        effects.stereo.width = 1.5;
+        effects.crossfeed.enabled = true;
+        effects.convolver.enabled = true;
+        effects.convolver.gain_db = -3.0;
+        preset
+    }
+
+    #[test]
+    fn graphic_equalizer_and_bass_boost_shape_the_sound_as_calculated() {
+        let mut preset = all_effects();
+        preset.effects.convolver.enabled = false;
+        // For equal channels, the width has no effect and crossfeed hardly any at 30 Hz.
+        let (mut controls, mut engine) = create();
+        controls.set(&preset, true);
+        let mut filters = preset.equalizer_filters();
+        assert_eq!(filters.len(), 32);
+        filters.push(preset.effects.bass.filter());
+        for freq in [30.0, 63.0] {
+            let output = run(&mut engine, &sine(freq, 0.1, 0, 96_000));
+            let measured = 20.0 * (peak(&output[48_000..]) / 0.1).log10();
+            let expected = -14.0 + chain_response_db(&filters, &[freq], FS)[0];
+            assert!((measured - expected).abs() < 0.1, "{measured} {expected}");
+        }
+    }
+
+    #[test]
+    fn effects_can_be_switched_without_clicks() {
+        let kernels = [0.11, 0.23].map(|seed| Arc::new(Kernel::new(&impulse(seed, 3000), 48_000)));
+        let off = Preset {
+            preamp_db: -14.0,
+            ..Preset::default()
+        };
+        let mut convolver_only = off.clone();
+        convolver_only.effects.convolver.enabled = true;
+        let steps = [
+            (all_effects(), Some(0)),
+            (off, None),
+            (all_effects(), Some(1)),
+            (all_effects(), Some(0)),
+            (convolver_only, Some(1)),
+        ];
+        let (mut controls, mut engine) = create();
+        let mut output = Vec::new();
+        for block in 0..400 {
+            let (preset, kernel) = &steps[(block / 7) % steps.len()];
+            controls.set_kernel(kernel.map(|i| Arc::clone(&kernels[i])));
+            controls.set(preset, true);
+            output.extend(run(&mut engine, &sine(100.0, 0.25, block * 480, 480)));
+        }
+        let roughness = output
+            .windows(3)
+            .skip(200)
+            .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+            .fold(0.0, f32::max);
+        assert!(roughness < 0.002, "{roughness}");
+    }
+
+    #[test]
+    fn kernels_are_freed_by_the_control_side_once_unused() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        preset.effects.convolver.enabled = true;
+        let mut previous = Vec::new();
+        for step in 1..8 {
+            let kernel = Arc::new(Kernel::new(&impulse(f64::from(step), 2000), 48_000));
+            previous.push(Arc::downgrade(&kernel));
+            controls.set_kernel(Some(kernel));
+            for _ in 0..4 {
+                preset.preamp_db -= 0.1;
+                controls.set(&preset, true);
+                run(&mut engine, &[0.1; 4800]);
+            }
+        }
+        let alive = previous.iter().filter(|k| k.strong_count() > 0).count();
+        assert_eq!(alive, 1, "only the one in use");
+        assert_eq!(controls.kept.len(), 1);
+    }
+
+    #[test]
+    fn a_kernel_for_another_rate_is_not_used() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        preset.effects.convolver.enabled = true;
+        let half = Impulse::new(48_000, vec![vec![0.5]]).unwrap();
+        controls.set_kernel(Some(Arc::new(Kernel::new(&half, 48_000))));
+        controls.set(&preset, true);
+        let mut level = |rate| {
+            let mut last = 0.0;
+            engine.process(rate, 9600, |_| [0.5; 2], |_, [l, _]| last = l);
+            last
+        };
+        assert_eq!(level(48_000.0), 0.25);
+        assert_eq!(level(96_000.0), 0.5);
+        controls.set_kernel(Some(Arc::new(Kernel::new(&half, 96_000))));
+        controls.set(&preset, true);
+        assert!((level(96_000.0) - 0.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn invalid_presets_are_bypassed() {
+        let mut preset = all_effects();
+        preset.effects.crossfeed.freq = f64::NAN;
+        assert_eq!(Parameters::new(&preset, None, true), Parameters::BYPASS);
     }
 }

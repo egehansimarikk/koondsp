@@ -1,6 +1,6 @@
 [package]
 name = "koondsp-core"
-description = "Biquad filter maths, response calculation and Equalizer APO presets for Kōon DSP"
+description = "Real-time signal processing, response calculation and equalizer presets for Kōon DSP"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,10 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+hound = "3.5"
+realfft = "3.5"
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 triple_buffer.workspace = true
 

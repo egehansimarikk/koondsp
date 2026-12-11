@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Bass boost, convolver, crossfeed and stereo width.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Backend, Dialog } from "backend.slint";
+import { Button, Card, Dropdown, IconButton, Label, Segmented, SliderRow, Switch } from "widgets.slint";
+
+component EffectCard inherits Card {
+    in property <string> title;
+    in property <string> caption;
+    in property <bool> checked;
+    callback toggled(checked: bool);
+
+    // Equal shares, whatever is inside
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+        alignment: start;
+        HorizontalLayout {
+            height: 36px;
+            Label { text: root.title; font-size: Theme.title; font-weight: 600; horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    label: root.title;
+                    checked: root.checked;
+                    toggled(on) => { root.toggled(on); }
+                }
+            }
+        }
+        Label {
+            text: root.caption;
+            color: Theme.scheme.on-surface-variant;
+            font-size: Theme.label;
+        }
+        @children
+    }
+}
+
+export component EffectsPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 16px;
+            EffectCard {
+                title: @tr("Bass boost");
+                caption: @tr("Lifts quiet bass and holds back once it is loud.");
+                checked: Backend.bass-enabled;
+                toggled(on) => { Backend.set-bass-enabled(on); }
+                SliderRow {
+                    label: @tr("Frequency");
+                    unit: "Hz";
+                    value: Backend.bass-freq;
+                    minimum: 20;
+                    maximum: 250;
+                    step: 1;
+                    decimals: 0;
+                    logarithmic: true;
+                    enabled: Backend.bass-enabled;
+                    edited(v) => { Backend.set-bass-freq(v); }
+                }
+                SliderRow {
+                    label: @tr("Gain");
+                    unit: "dB";
+                    value: Backend.bass-gain;
+                    minimum: 0;
+                    maximum: 18;
+                    enabled: Backend.bass-enabled;
+                    edited(v) => { Backend.set-bass-gain(v); }
+                }
+                SliderRow {
+                    label: @tr("Slope (Q)");
+                    value: Backend.bass-q;
+                    minimum: 0.3;
+                    maximum: 1.5;
+                    step: 0.01;
+                    decimals: 2;
+                    enabled: Backend.bass-enabled;
+                    edited(v) => { Backend.set-bass-q(v); }
+                }
+            }
+            EffectCard {
+                title: @tr("Convolver");
+                caption: @tr("Applies the impulse response of a room, device or correction.");
+                checked: Backend.convolver-enabled;
+                toggled(on) => { Backend.set-convolver-enabled(on); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Dropdown {
+                        label: @tr("Impulse response");
+                        placeholder: Backend.impulse-name != "" ? @tr("{} is missing", Backend.impulse-name)
+                            : @tr("No impulse response");
+                        horizontal-stretch: 1;
+                        options: Backend.impulses;
+                        current: Backend.impulse;
+                        enabled: Backend.impulses.length > 0;
+                        selected(i) => { Backend.select-impulse(i); }
+                    }
+                    Button {
+                        text: @tr("Import…");
+                        icon: @image-url("icons/import.svg");
+                        enabled: Backend.daemon-connected;
+                        clicked => { Backend.import-impulse(); }
+                    }
+                    IconButton {
+                        icon: @image-url("icons/delete.svg");
+                        label: @tr("Delete impulse response");
+                        enabled: Backend.daemon-connected && Backend.impulse >= 0;
+                        clicked => { Backend.dialog = Dialog.delete-impulse; }
+                    }
+                }
+                Label {
+                    property <string> kind: Backend.impulse-info.channels == 1 ? @tr("Mono")
+                        : Backend.impulse-info.channels == 2 ? @tr("Stereo") : @tr("True stereo");
+                    height: 24px;
+                    text: Backend.impulse-info.channels == 0
+                            ? (Backend.impulse >= 0 ? @tr("This file cannot be read.") : @tr("WAV file with 1, 2 or 4 channels"))
+                        : Backend.impulse-info.shortened
+                            ? @tr("{} · {} kHz · {} s, end cut off", self.kind, Backend.impulse-info.sample-rate, Backend.impulse-info.seconds.to-fixed(2))
+                        : @tr("{} · {} kHz · {} s", self.kind, Backend.impulse-info.sample-rate, Backend.impulse-info.seconds.to-fixed(2));
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: 13px;
+                }
+                SliderRow {
+                    label: @tr("Gain");
+                    unit: "dB";
+                    value: Backend.convolver-gain;
+                    minimum: -24;
+                    maximum: 24;
+                    enabled: Backend.convolver-enabled;
+                    edited(v) => { Backend.set-convolver-gain(v); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            EffectCard {
+                title: @tr("Crossfeed");
+                caption: @tr("Lets each ear hear some of the other side, as with loudspeakers.");
+                checked: Backend.crossfeed-enabled;
+                toggled(on) => { Backend.set-crossfeed-enabled(on); }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Label { text: @tr("Preset"); color: Theme.scheme.on-surface-variant; width: 92px; }
+                    Segmented {
+                        label: @tr("Preset");
+                        options: [@tr("Default"), "Chu Moy", "Jan Meier"];
+                        current: Backend.crossfeed-preset;
+                        selected(i) => { Backend.set-crossfeed-preset(i); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                SliderRow {
+                    label: @tr("Cutoff");
+                    unit: "Hz";
+                    value: Backend.crossfeed-freq;
+                    minimum: 300;
+                    maximum: 2000;
+                    step: 1;
+                    decimals: 0;
+                    logarithmic: true;
+                    enabled: Backend.crossfeed-enabled;
+                    edited(v) => { Backend.set-crossfeed-freq(v); }
+                }
+                SliderRow {
+                    label: @tr("Feed level");
+                    unit: "dB";
+                    value: Backend.crossfeed-feed;
+                    minimum: 1;
+                    maximum: 15;
+                    enabled: Backend.crossfeed-enabled;
+                    edited(v) => { Backend.set-crossfeed-feed(v); }
+                }
+            }
+            EffectCard {
+                title: @tr("Stereo width");
+                caption: @tr("0 % is mono, 100 % leaves the sound as it is.");
+                checked: Backend.stereo-enabled;
+                toggled(on) => { Backend.set-stereo-enabled(on); }
+                SliderRow {
+                    label: @tr("Width");
+                    unit: "%";
+                    value: Backend.stereo-width;
+                    minimum: 0;
+                    maximum: 200;
+                    step: 1;
+                    decimals: 0;
+                    enabled: Backend.stereo-enabled;
+                    edited(v) => { Backend.set-stereo-width(v); }
+                }
+            }
+        }
+    }
+}

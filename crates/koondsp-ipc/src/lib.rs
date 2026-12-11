@@ -56,6 +56,14 @@ pub enum Request {
         device: String,
         profile: Option<String>,
     },
+    /// Copies a WAV file into the collection of impulse responses and turns the convolver on with
+    /// it. The path must be absolute.
+    ImportImpulse {
+        path: String,
+    },
+    DeleteImpulse {
+        name: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,7 +75,7 @@ pub enum Response {
         meters: Meters,
     },
     State {
-        state: State,
+        state: Box<State>,
     },
     Error {
         kind: ErrorKind,
@@ -81,6 +89,8 @@ pub enum ErrorKind {
     InvalidName,
     NameTaken,
     NotFound,
+    /// The file is not a WAV file that the convolver can use.
+    InvalidImpulse,
     /// Anything else; the message has details.
     Other,
 }
@@ -115,6 +125,23 @@ pub struct State {
     pub modified: bool,
     pub profiles: Vec<String>,
     pub devices: Vec<Device>,
+    /// Names of all impulse responses in the collection.
+    #[serde(default)]
+    pub impulses: Vec<String>,
+    /// The one the preset refers to, unless it cannot be read.
+    #[serde(default)]
+    pub impulse: Option<Impulse>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Impulse {
+    /// 1 for mono, 2 for stereo, 4 for true stereo.
+    pub channels: usize,
+    /// Of the file. The response is converted if the sound card runs at another rate.
+    pub sample_rate: u32,
+    pub seconds: f64,
+    /// Whether it is too long to be used entirely.
+    pub is_shortened: bool,
 }
 
 /// An output that is connected now or has a profile assigned.
@@ -218,6 +245,7 @@ mod tests {
                     0.1 + 0.2,
                     0.7,
                 )],
+                ..Preset::default()
             },
             replace: true,
         };

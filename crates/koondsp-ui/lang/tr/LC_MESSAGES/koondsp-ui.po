@@ -343,3 +343,147 @@ msgstr "DSP açık"
 
 msgid "Bypassed"
 msgstr "Devre dışı"
+
+msgid "Graphic"
+msgstr "Grafik"
+
+msgid "Graphic equalizer"
+msgstr "Grafik ekolayzer"
+
+msgid "Effects"
+msgstr "Efektler"
+
+msgid "Number of bands"
+msgstr "Bant sayısı"
+
+msgid "10 bands"
+msgstr "10 bant"
+
+msgid "31 bands"
+msgstr "31 bant"
+
+msgid "Editing"
+msgstr "Düzenleme"
+
+msgid "Single"
+msgstr "Tek"
+
+msgid "Linked"
+msgstr "Bağlı"
+
+msgid "Draw"
+msgstr "Çizim"
+
+msgid "Drag a band to change it alone."
+msgstr "Yalnızca o bandı değiştirmek için bir bandı sürükleyin."
+
+msgid "Drag a band, and its neighbours follow smoothly."
+msgstr "Bir bandı sürükleyin, komşuları yumuşakça onu izler."
+
+msgid "Draw the curve you want across the bands."
+msgstr "İstediğiniz eğriyi bantların üzerine çizin."
+
+msgid "Bass boost"
+msgstr "Bas güçlendirme"
+
+msgid "Lifts quiet bass and holds back once it is loud."
+msgstr "Kısık basları yükseltir, bas zaten güçlüyse geri çekilir."
+
+msgid "Slope (Q)"
+msgstr "Eğim (Q)"
+
+msgid "Convolver"
+msgstr "Konvolüsyon"
+
+msgid "Applies the impulse response of a room, device or correction."
+msgstr "Bir odanın, cihazın veya düzeltmenin dürtü yanıtını uygular."
+
+msgid "Impulse response"
+msgstr "Dürtü yanıtı"
+
+msgid "{} is missing"
+msgstr "{} bulunamadı"
+
+msgid "No impulse response"
+msgstr "Dürtü yanıtı yok"
+
+msgid "Delete impulse response"
+msgstr "Dürtü yanıtını sil"
+
+msgid "Delete impulse response?"
+msgstr "Dürtü yanıtı silinsin mi?"
+
+msgid "“{}” is removed for good. Profiles that use it will play without it."
+msgstr "“{}” kalıcı olarak silinir. Onu kullanan profiller onsuz çalar."
+
+msgid "Mono"
+msgstr "Mono"
+
+msgid "Stereo"
+msgstr "Stereo"
+
+msgid "True stereo"
+msgstr "Gerçek stereo"
+
+msgid "This file cannot be read."
+msgstr "Bu dosya okunamıyor."
+
+msgid "WAV file with 1, 2 or 4 channels"
+msgstr "1, 2 veya 4 kanallı WAV dosyası"
+
+msgid "{} · {} kHz · {} s, end cut off"
+msgstr "{} · {} kHz · {} sn, sonu kesildi"
+
+msgid "{} · {} kHz · {} s"
+msgstr "{} · {} kHz · {} sn"
+
+msgid "Crossfeed"
+msgstr "Çapraz besleme"
+
+msgid "Lets each ear hear some of the other side, as with loudspeakers."
+msgstr "Hoparlörlerdeki gibi her kulağa karşı taraftan da biraz ses verir."
+
+msgid "Preset"
+msgstr "Hazır ayar"
+
+msgid "Default"
+msgstr "Varsayılan"
+
+msgid "Cutoff"
+msgstr "Kesim"
+
+msgid "Feed level"
+msgstr "Besleme"
+
+msgid "Stereo width"
+msgstr "Stereo genişliği"
+
+msgid "0 % is mono, 100 % leaves the sound as it is."
+msgstr "%0 mono demektir, %100 sesi olduğu gibi bırakır."
+
+msgid "Width"
+msgstr "Genişlik"
+
+msgid "Keep running in the tray"
+msgstr "Sistem tepsisinde çalışmaya devam et"
+
+msgid "Closing the window only hides it. The sound is processed either way."
+msgstr "Pencereyi kapatmak onu yalnızca gizler. Ses her durumda işlenir."
+
+msgid "This desktop shows no tray icons, so closing the window quits. The sound is processed either way."
+msgstr "Bu masaüstü tepsi simgesi göstermiyor, bu yüzden pencereyi kapatmak uygulamadan çıkar. Ses her durumda işlenir."
+
+msgid "{} is a frequency response. Load it on the AutoEQ page."
+msgstr "{} bir frekans yanıtı. Onu AutoEQ sayfasında yükleyin."
+
+msgid "This impulse response cannot be used: {}"
+msgstr "Bu dürtü yanıtı kullanılamıyor: {}"
+
+msgid "Show window"
+msgstr "Pencereyi göster"
+
+msgid "Hide window"
+msgstr "Pencereyi gizle"
+
+msgid "Quit"
+msgstr "Çık"

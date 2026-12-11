@@ -29,12 +29,31 @@ export struct Readout {
     eq: float,
 }
 
+// Band of the graphic equalizer
+export struct GraphicBand {
+    label: string,
+    gain: float,
+    x: length,
+    y: length,
+}
+
+// Impulse response in use. `channels` is 0 if there is none or it cannot be read.
+export struct Impulse {
+    channels: int,
+    // In kHz
+    sample-rate: float,
+    seconds: float,
+    shortened: bool,
+}
+
 export enum Notice {
     none,
     imported,
     imported-partially,
     exported,
     no-filters-found,
+    is-response,
+    invalid-impulse,
     invalid-curve,
     cannot-read,
     cannot-write,
@@ -46,7 +65,7 @@ export enum Notice {
     service-error,
 }
 
-export enum Dialog { none, save-as, rename, delete, discard }
+export enum Dialog { none, save-as, rename, delete, discard, delete-impulse }
 
 // Input or output level in dBFS, left and right.
 export struct Level {
@@ -87,6 +106,67 @@ export global Backend {
     callback set-auto-preamp(enabled: bool);
     callback import-preset();
     callback export-preset();
+
+    // Graphic equalizer
+    in property <bool> graphic-enabled;
+    // 0 for 10 bands, 1 for 31
+    in property <int> graphic-layout;
+    // Single, linked, draw
+    in property <int> graphic-mode;
+    in property <[GraphicBand]> graphic-bands;
+    in property <int> graphic-selected;
+    in property <GraphicBand> graphic-current;
+    in property <string> graphic-curve;
+    in property <string> graphic-area;
+    in property <[Tick]> graphic-ticks;
+    callback set-graphic-enabled(enabled: bool);
+    callback set-graphic-layout(index: int);
+    callback set-graphic-mode(index: int);
+    callback select-graphic-band(index: int);
+    callback set-graphic-gain(index: int, gain: float);
+    callback reset-graphic();
+    callback graphic-resized(width: length, height: length);
+    callback graphic-pressed(x: length, y: length);
+    callback graphic-dragged(x: length, y: length);
+    callback graphic-released();
+
+    // Effects
+    in property <bool> bass-enabled;
+    in property <float> bass-freq: 80;
+    in property <float> bass-gain;
+    in property <float> bass-q: 0.71;
+    callback set-bass-enabled(enabled: bool);
+    callback set-bass-freq(freq: float);
+    callback set-bass-gain(gain: float);
+    callback set-bass-q(q: float);
+
+    in property <bool> convolver-enabled;
+    in property <[string]> impulses;
+    // Index into `impulses`, or -1
+    in property <int> impulse: -1;
+    in property <string> impulse-name;
+    in property <Impulse> impulse-info;
+    in property <float> convolver-gain;
+    callback set-convolver-enabled(enabled: bool);
+    callback select-impulse(index: int);
+    callback import-impulse();
+    callback set-convolver-gain(gain: float);
+
+    in property <bool> stereo-enabled;
+    // In percent
+    in property <float> stereo-width: 100;
+    callback set-stereo-enabled(enabled: bool);
+    callback set-stereo-width(width: float);
+
+    in property <bool> crossfeed-enabled;
+    // Default, Chu Moy, Jan Meier, or -1 for other values
+    in property <int> crossfeed-preset;
+    in property <float> crossfeed-freq: 700;
+    in property <float> crossfeed-feed: 4.5;
+    callback set-crossfeed-enabled(enabled: bool);
+    callback set-crossfeed-preset(index: int);
+    callback set-crossfeed-freq(freq: float);
+    callback set-crossfeed-feed(feed: float);
 
     // Profiles
     in property <[string]> profiles;
@@ -170,9 +250,23 @@ export global Backend {
     callback set-accent(hex: string);
     callback set-accent-color(color: color);
     callback set-language(index: int);
+    in property <bool> close-to-tray;
+    // Whether the desktop shows tray icons
+    in property <bool> tray-available;
+    callback set-close-to-tray(enabled: bool);
 
     // Snackbar
     in-out property <Notice> notice: Notice.none;
     in property <string> notice-detail;
     in property <int> notice-count;
+}
+
+// Read by src/tray.rs, which cannot translate by itself.
+export global TrayTexts {
+    out property <string> show: @tr("Show window");
+    out property <string> hide: @tr("Hide window");
+    out property <string> enabled: @tr("DSP on");
+    out property <string> bypassed: @tr("Bypassed");
+    out property <string> profile: @tr("Profile");
+    out property <string> quit: @tr("Quit");
 }

@@ -1,16 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Filter maths shared by the Kōon DSP daemon, the AutoEQ solver and the GUI.
+//! Signal processing and presets shared by the Kōon DSP daemon, the AutoEQ solver and the GUI.
 //!
-//! Nothing in this crate performs I/O. Everything is computed in `f64`.
+//! Nothing in this crate opens files or devices. Everything is computed in `f64`, except for the
+//! convolution, which uses `f32`.
 
+pub mod bass;
 pub mod biquad;
+pub mod convolver;
+pub mod crossfeed;
+pub mod effects;
 pub mod engine;
 pub mod eqapo;
+pub mod graphic;
+pub mod import;
+pub mod impulse;
 pub mod limiter;
 pub mod preset;
 pub mod response;
+pub mod stereo;
 
 pub use biquad::{Biquad, Coefficients, Filter, FilterKind};
+pub use effects::Effects;
 pub use preset::Preset;
 
 /// Sample rate assumed wherever the real device rate is not known yet.

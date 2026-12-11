@@ -93,6 +93,7 @@ fn error_response(error: &StoreError) -> Response {
             StoreError::InvalidName(_) => ErrorKind::InvalidName,
             StoreError::NameTaken(_) => ErrorKind::NameTaken,
             StoreError::NotFound(_) => ErrorKind::NotFound,
+            StoreError::Impulse(_) => ErrorKind::InvalidImpulse,
             _ => ErrorKind::Other,
         },
         message: error.to_string(),
@@ -121,6 +122,7 @@ mod tests {
         let preset = Preset {
             preamp_db: -2.0,
             filters: vec![],
+            ..Preset::default()
         };
         let set = Request::SetPreset {
             preset: preset.clone(),

@@ -3,12 +3,15 @@
 
 mod app;
 mod daemon;
+mod graphic;
+mod instance;
 mod meter;
 mod plot;
 mod settings;
 #[cfg(feature = "snapshot")]
 mod snapshot;
 mod theme;
+mod tray;
 
 // Generated code is exempt from the lints of this workspace.
 #[allow(unsafe_code, clippy::all)]
@@ -37,15 +40,27 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(other) => return Err(format!("unknown argument \"{other}\"").into()),
     }
 
+    let (commands, received) = async_channel::unbounded();
+    if let Some(socket) = koondsp_ipc::socket_path() {
+        match instance::claim(&socket.with_file_name("ui.sock"), commands.clone()) {
+            Ok(instance::Instance::First) => {}
+            Ok(instance::Instance::Second) => return Ok(()),
+            Err(e) => eprintln!("koondsp-ui: cannot watch for other instances: {e}"),
+        }
+    }
+
     let ui = AppWindow::new()?;
     // Must match the .desktop file, so that Wayland compositors can find the icon.
     // Only possible once the first component has selected a platform.
     slint::set_xdg_app_id("io.github.egehansimarikk.koondsp")?;
-    let _app = app::App::start(
+    let app = app::App::start(
         &ui,
         settings::Settings::load(),
         Some(daemon::Link::start(koondsp_ipc::socket_path())),
     );
-    ui.run()?;
+    app.attach_tray(tray::start(commands), received);
+    ui.show()?;
+    // Goes on while the window is hidden.
+    slint::run_event_loop_until_quit()?;
     Ok(())
 }

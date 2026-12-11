@@ -29,6 +29,11 @@ opt-level = 2
 [profile.dev.package.koondsp-autoeq]
 opt-level = 2
 
+[profile.dev.package.realfft]
+opt-level = 2
+[profile.dev.package.rustfft]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

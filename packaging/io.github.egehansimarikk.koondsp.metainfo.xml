@@ -18,8 +18,12 @@
       <li xml:lang="tr">Filtreleri doğrudan frekans yanıtı grafiğinde düzenleyin</li>
       <li>Save profiles and have them applied automatically for each output device</li>
       <li xml:lang="tr">Profiller kaydedin ve her çıkış aygıtı için otomatik olarak uygulatın</li>
-      <li>Import and export Equalizer APO presets</li>
-      <li xml:lang="tr">Equalizer APO ayarlarını içe ve dışa aktarın</li>
+      <li>Use a 10 or 31 band graphic equalizer, crossfeed, stereo width, bass boost and impulse responses</li>
+      <li xml:lang="tr">10 veya 31 bantlı grafik ekolayzer, çapraz besleme, stereo genişliği, bas güçlendirme ve dürtü yanıtları kullanın</li>
+      <li>Switch profiles from the system tray</li>
+      <li xml:lang="tr">Profilleri sistem tepsisinden değiştirin</li>
+      <li>Import and export Equalizer APO presets, and import JSON and CSV filter lists</li>
+      <li xml:lang="tr">Equalizer APO ayarlarını içe ve dışa aktarın, JSON ve CSV filtre listelerini içe aktarın</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.egehansimarikk.koondsp.desktop</launchable>

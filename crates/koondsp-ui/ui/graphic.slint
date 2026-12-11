@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Graphic equalizer page. The geometry is computed in src/graphic.rs.
+
+import { Theme } from "theme.slint";
+import { Backend } from "backend.slint";
+import { Card, IconButton, Label, NumberField, Segmented, Switch } from "widgets.slint";
+import { Curve } from "plot.slint";
+
+component Sliders inherits HorizontalLayout {
+    property <bool> is-on: Backend.graphic-enabled;
+
+    spacing: 6px;
+    Rectangle {
+        width: 34px;
+        for tick in Backend.graphic-ticks: Text {
+            x: parent.width - self.width;
+            y: tick.position - self.height / 2;
+            text: tick.label;
+            font-size: 11px;
+            color: Theme.scheme.on-surface-variant;
+        }
+    }
+    VerticalLayout {
+        spacing: 4px;
+        horizontal-stretch: 1;
+        area := Rectangle {
+            vertical-stretch: 1;
+            min-height: 160px;
+            changed width => { Backend.graphic-resized(self.width, self.height); }
+            changed height => { Backend.graphic-resized(self.width, self.height); }
+            init => { Backend.graphic-resized(self.width, self.height); }
+
+            for tick in Backend.graphic-ticks: Rectangle {
+                y: tick.position;
+                width: parent.width;
+                height: 1px;
+                background: tick.major ? Theme.scheme.outline : Theme.scheme.outline-variant.with-alpha(0.5);
+            }
+            for band[i] in Backend.graphic-bands: Rectangle {
+                property <length> zero: parent.height / 2;
+                x: band.x - self.width / 2;
+                width: 4px;
+                height: parent.height;
+                border-radius: 2px;
+                background: Theme.scheme.surface-container-highest;
+                Rectangle {
+                    y: min(band.y, parent.zero);
+                    height: abs(band.y - parent.zero);
+                    border-radius: 2px;
+                    background: Theme.scheme.primary.with-alpha(root.is-on ? 0.6 : 0.2);
+                }
+            }
+            Rectangle {
+                clip: true;
+                opacity: root.is-on ? 1 : 0.35;
+                Curve {
+                    commands: Backend.graphic-area;
+                    fill: Theme.series-eq.with-alpha(0.14);
+                    stroke-width: 0;
+                }
+                Curve {
+                    commands: Backend.graphic-curve;
+                    stroke: Theme.series-eq;
+                }
+            }
+            for band[i] in Backend.graphic-bands: Rectangle {
+                property <bool> active: root.is-on && i == Backend.graphic-selected;
+                property <length> size: min(22px, area.width / Backend.graphic-bands.length - 4px);
+                x: band.x - self.size / 2;
+                y: band.y - 5px;
+                width: self.size;
+                height: 10px;
+                border-radius: 5px;
+                border-width: 2px;
+                border-color: Theme.scheme.surface-container;
+                background: !root.is-on ? Theme.scheme.outline
+                    : self.active ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+                accessible-role: slider;
+                accessible-label: band.label + " Hz";
+                accessible-enabled: root.is-on;
+                accessible-value: band.gain;
+                accessible-value-minimum: -12;
+                accessible-value-maximum: 12;
+                accessible-value-step: 0.5;
+                accessible-action-increment => { root.change(i, band.gain + 0.5); }
+                accessible-action-decrement => { root.change(i, band.gain - 0.5); }
+                accessible-action-set-value(v) => { if v.is-float() { root.change(i, v.to-float()); } }
+            }
+
+            keys := FocusScope {
+                enabled: root.is-on;
+                key-pressed(event) => {
+                    if event.text == Key.LeftArrow {
+                        Backend.select-graphic-band(Backend.graphic-selected - 1);
+                    } else if event.text == Key.RightArrow {
+                        Backend.select-graphic-band(Backend.graphic-selected + 1);
+                    } else if event.text == Key.UpArrow {
+                        root.change(Backend.graphic-selected, Backend.graphic-current.gain + 0.5);
+                    } else if event.text == Key.DownArrow {
+                        root.change(Backend.graphic-selected, Backend.graphic-current.gain - 0.5);
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
+                touch := TouchArea {
+                    enabled: root.is-on;
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if event.button == PointerEventButton.left {
+                            if event.kind == PointerEventKind.down {
+                                keys.focus();
+                                Backend.graphic-pressed(self.mouse-x, self.mouse-y);
+                            } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                                Backend.graphic-released();
+                            }
+                        }
+                    }
+                    moved => { Backend.graphic-dragged(self.mouse-x, self.mouse-y); }
+                }
+            }
+            Rectangle {
+                border-radius: 8px;
+                border-width: keys.has-focus ? 2px : 0px;
+                border-color: Theme.scheme.primary.with-alpha(0.5);
+            }
+        }
+        Rectangle {
+            height: 14px;
+            for band[i] in Backend.graphic-bands: Text {
+                x: band.x - self.width / 2;
+                text: band.label;
+                font-size: Backend.graphic-bands.length > 10 ? 9px : 11px;
+                font-weight: i == Backend.graphic-selected ? 700 : 400;
+                color: i == Backend.graphic-selected ? Theme.scheme.on-surface : Theme.scheme.on-surface-variant;
+            }
+        }
+    }
+
+    function change(band: int, gain: float) {
+        if root.is-on { Backend.set-graphic-gain(band, gain); }
+    }
+}
+
+export component GraphicPage inherits Card {
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+        HorizontalLayout {
+            height: 40px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    label: @tr("Graphic equalizer");
+                    checked: Backend.graphic-enabled;
+                    toggled(on) => { Backend.set-graphic-enabled(on); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    label: @tr("Number of bands");
+                    options: [@tr("10 bands"), @tr("31 bands")];
+                    current: Backend.graphic-layout;
+                    selected(i) => { Backend.set-graphic-layout(i); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    label: @tr("Editing");
+                    options: [@tr("Single"), @tr("Linked"), @tr("Draw")];
+                    current: Backend.graphic-mode;
+                    selected(i) => { Backend.set-graphic-mode(i); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Label {
+                text: @tr("{} Hz", Backend.graphic-current.label);
+                color: Theme.scheme.on-surface-variant;
+                horizontal-alignment: right;
+            }
+            VerticalLayout {
+                alignment: center;
+                NumberField {
+                    label: @tr("Gain");
+                    unit: "dB";
+                    value: Backend.graphic-current.gain;
+                    minimum: -12;
+                    maximum: 12;
+                    enabled: Backend.graphic-enabled;
+                    edited(v) => { Backend.set-graphic-gain(Backend.graphic-selected, v); }
+                }
+            }
+            IconButton {
+                icon: @image-url("icons/reset.svg");
+                label: @tr("Reset to flat");
+                enabled: Backend.graphic-enabled;
+                clicked => { Backend.reset-graphic(); }
+            }
+        }
+        Sliders { vertical-stretch: 1; }
+        Label {
+            text: Backend.graphic-mode == 0 ? @tr("Drag a band to change it alone.")
+                : Backend.graphic-mode == 1 ? @tr("Drag a band, and its neighbours follow smoothly.")
+                : @tr("Draw the curve you want across the bands.");
+            color: Theme.scheme.on-surface-variant;
+            font-size: Theme.label;
+        }
+    }
+}

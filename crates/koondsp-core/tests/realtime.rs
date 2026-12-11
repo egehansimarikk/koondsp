@@ -8,7 +8,15 @@ use std::{
     cell::Cell,
 };
 
-use koondsp_core::{Filter, FilterKind, Preset, engine};
+use std::sync::Arc;
+
+use koondsp_core::{
+    Filter, FilterKind, Preset,
+    convolver::Kernel,
+    engine,
+    graphic::{self, GraphicEq},
+    impulse::Impulse,
+};
 
 struct Counting;
 
@@ -36,15 +44,29 @@ static ALLOCATOR: Counting = Counting;
 fn processing_never_allocates_or_frees() {
     let (mut controls, mut engine) = engine::create();
     let mut sum = 0.0;
+    let impulse = Impulse::new(48_000, vec![vec![0.1; 5000]; 4]).unwrap();
     for (step, rate) in [48_000.0, 48_000.0, 96_000.0, 384_000.0, 44_100.0]
         .iter()
         .enumerate()
     {
         let filter = Filter::new(FilterKind::Peaking, 1000.0, step as f64, 1.0);
-        let preset = Preset {
+        let mut preset = Preset {
             preamp_db: 6.0,
             filters: vec![filter; 8 * step],
+            ..Preset::default()
         };
+        let effects = &mut preset.effects;
+        effects.graphic = GraphicEq {
+            enabled: step % 2 == 0,
+            layout: graphic::Layout::ThirdOctave,
+            gains: vec![3.0; 31],
+        };
+        effects.bass.enabled = step != 2;
+        effects.stereo.enabled = true;
+        effects.crossfeed.enabled = step != 3;
+        effects.convolver.enabled = step != 4;
+        // Replaces the previous kernel, which the engine must not free.
+        controls.set_kernel(Some(Arc::new(Kernel::new(&impulse, *rate as u32))));
         controls.set(&preset, step != 1);
         let before = CALLS.get();
         for _ in 0..20 {

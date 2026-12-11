@@ -45,6 +45,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<Accent>,
     pub language: Language,
+    /// Whether closing the window leaves the application running in the system tray.
+    pub close_to_tray: bool,
 }
 
 impl Default for Settings {
@@ -53,6 +55,7 @@ impl Default for Settings {
             theme: Preset::default(),
             accent: None,
             language: Language::from_environment(),
+            close_to_tray: true,
         }
     }
 }
@@ -103,6 +106,7 @@ mod tests {
             theme: Preset::StudioAmber,
             accent: Accent::parse("#12AB9f"),
             language: Language::Turkish,
+            close_to_tray: false,
         };
         let text = toml::to_string(&settings).unwrap();
         assert!(text.contains("accent = \"#12ab9f\""), "{text}");
@@ -114,6 +118,8 @@ mod tests {
                 .theme,
             Preset::Amoled
         );
+        // Files of earlier versions do not have this entry.
+        assert!(toml::from_str::<Settings>("").unwrap().close_to_tray);
     }
 
     /// Missing entries would silently show up in English.
@@ -122,6 +128,9 @@ mod tests {
         let catalog = include_str!("../lang/tr/LC_MESSAGES/koondsp-ui.po");
         let ui = [
             include_str!("../ui/app.slint"),
+            include_str!("../ui/backend.slint"),
+            include_str!("../ui/effects.slint"),
+            include_str!("../ui/graphic.slint"),
             include_str!("../ui/plot.slint"),
             include_str!("../ui/widgets.slint"),
         ]
@@ -131,7 +140,7 @@ mod tests {
             .skip(1)
             .filter_map(|rest| rest.split('"').next())
             .collect();
-        assert!(texts.len() > 60);
+        assert!(texts.len() > 90);
         for text in texts {
             let entry = format!("\nmsgid \"{text}\"\n");
             let Some((_, rest)) = catalog.split_once(&entry) else {

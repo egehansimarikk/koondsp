@@ -131,7 +131,7 @@ impl Session {
 
     fn request(&self, request: &Request) -> State {
         match self.try_request(request) {
-            Some(Response::State { state }) => state,
+            Some(Response::State { state }) => *state,
             other => panic!("unexpected answer to {request:?}: {other:?}"),
         }
     }
@@ -259,6 +259,7 @@ fn preamp(preamp_db: f64) -> Preset {
     Preset {
         preamp_db,
         filters: Vec::new(),
+        ..Preset::default()
     }
 }
 
@@ -339,6 +340,7 @@ fn changes_while_playing_are_inaudible() {
             let preset = Preset {
                 preamp_db: -6.0,
                 filters: vec![Filter::new(FilterKind::Peaking, freq, gain, 1.0)],
+                ..Preset::default()
             };
             client.request(&Request::SetPreset { preset }).unwrap();
             thread::sleep(Duration::from_millis(8));
@@ -347,6 +349,47 @@ fn changes_while_playing_are_inaudible() {
     assert!(recording.len() > 48_000, "only {} samples", recording.len());
     let worst = discontinuity(&recording, 48_000.0);
     assert!(worst < 2e-3, "jump of {worst}");
+}
+
+/// Impulse responses recorded at another rate than that of the graph.
+#[test]
+#[ignore = "needs PipeWire and WirePlumber"]
+fn impulse_responses_are_converted_to_the_rate_of_the_graph() {
+    let session = Session::start();
+    let _player = session.play_tone();
+    session.wait_for("sound", |s| s.meters().output[0] > 0.1);
+    let file = session.dir.path().join("half.wav");
+    let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    wav.extend(44_100_u32.to_le_bytes());
+    wav.extend(88_200_u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data\x02\0\0\0");
+    wav.extend(16_384_i16.to_le_bytes());
+    fs::write(&file, wav).unwrap();
+
+    let state = session.request(&Request::ImportImpulse {
+        path: file.to_str().unwrap().into(),
+    });
+    assert_eq!(state.impulse.unwrap().sample_rate, 44_100);
+    assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+    for rate in [44_100, 48_000] {
+        session.set_graph("clock.force-rate", rate);
+        assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+        let recording = session.record("hw1", rate, || thread::sleep(Duration::from_secs(1)));
+        let worst = discontinuity(&recording, f64::from(rate));
+        assert!(worst < 2e-3, "{rate} Hz: jump of {worst}");
+    }
+
+    let mut preset = preamp(0.0);
+    preset.effects.stereo.enabled = true;
+    preset.effects.stereo.width = 2.0;
+    preset.effects.crossfeed.enabled = true;
+    preset.effects.bass.enabled = true;
+    preset.effects.graphic.enabled = true;
+    preset.effects.graphic.gains = vec![0.0, 0.0, 0.0, 0.0, 0.0, -6.0206];
+    session.request(&Request::SetPreset { preset });
+    let level = f64::from(session.meters().output[0]);
+    // Crossfeed takes up to 2 dB at 1 kHz.
+    assert!((0.19..0.26).contains(&level), "{level}");
 }
 
 #[test]

@@ -35,8 +35,18 @@
   (ISO 11904-1). You can load your own as well.
 - **Interactive graph.** Drag filters to move them, scroll to change their Q, and watch the predicted
   response follow.
+- **Graphic equalizer** with 10 or 31 ISO bands. Move one band, pull its neighbors along, or draw the
+  whole curve.
+- **Convolver** for mono, stereo and true stereo WAV impulse responses. It adds no delay and converts
+  them to the sample rate in use.
+- **Crossfeed** in the manner of bs2b, with its Default, Chu Moy and Jan Meier settings or your own.
+- **Stereo width** from mono to 200 %. The mono sum always stays the same.
+- **Bass boost** that holds back by itself when the bass is already loud.
+- **Tray icon** for switching profiles and bypassing. Closing the window hides it there, which you can
+  turn off in the settings. Sound is processed whether the interface runs or not.
 - **Equalizer APO import and export**, including corner-frequency shelves, bandwidth in octaves and
   decimal commas. Lines that cannot be imported are counted and reported.
+- **JSON and CSV import** of filter lists with the usual names for type, frequency, gain and Q.
 - **Automatic preamp** that offsets the highest boost exactly.
 - **Seven filter types:** peaking, low and high shelf, low, high and band pass, and notch.
 - **Material 3 interface** in English and Turkish, with five themes and custom accent colors that
@@ -44,8 +54,9 @@
 
 **Planned**
 
-- Crossfeed, stereo width, bass boost, convolver and graphic equalizer
-- AutoEQ JSON and CSV presets, tray icon, Flatpak
+- Flatpak
+
+![Effects page with bass boost, convolver, crossfeed and stereo width](assets/screenshots/effects.png)
 
 ## Installation
 
@@ -67,7 +78,7 @@ The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13) and P
 > in the sound settings yourself.
 
 Then start the background service, which processes the sound. The AppImage does this by itself for as
-long as its window is open.
+long as the interface runs, also while that is hidden in the tray.
 
 ```sh
 systemctl --user enable --now koondsp-daemon
@@ -94,6 +105,19 @@ RUN dnf install -y /tmp/koondsp.rpm && rm /tmp/koondsp.rpm \
 
 Measurements above 10 kHz depend heavily on how the headphone sat on the rig. The correction therefore
 fades out there unless you turn that off.
+
+## Notes on the effects
+
+- Sound passes the convolver first, then preamp, parametric and graphic equalizer, bass boost, stereo
+  width, crossfeed and limiter.
+- The automatic preamp accounts for both equalizers, but not for bass boost, which limits itself.
+- An impulse response that would amplify some frequencies is turned down until it no longer does.
+- Responses can have up to 262,144 samples (5.5 s at 48 kHz). Anything after that is cut off, and the
+  interface says so.
+- Very long responses at 352.8 kHz and above can need more time than small PipeWire buffers allow. If
+  you hear dropouts there, use a shorter response or a larger buffer.
+- GNOME only shows tray icons with an extension such as AppIndicator. Without a tray, closing the
+  window ends the interface.
 
 ## Building
 
@@ -137,7 +161,7 @@ scripts/render-icons.sh
 ```mermaid
 flowchart LR
     ui["koondsp-ui<br>Slint interface"] -- "JSON over Unix socket" --> daemon["koondsp-daemon<br>systemd user service"]
-    daemon --> files[("~/.config/koondsp<br>TOML files")]
+    daemon --> files[("~/.config/koondsp<br>TOML and WAV files")]
     apps["Applications"] --> sink["Kōon DSP<br>Virtual Sink"]
     sink --> engine["DSP engine<br>real-time thread"] --> out["Current output"]
     daemon -- "lock-free snapshots" --> engine
@@ -150,11 +174,11 @@ flowchart LR
 
 | Crate | Contents |
 | --- | --- |
-| `koondsp-core` | Biquad filters, real-time engine, limiter, response calculation, Equalizer APO files |
+| `koondsp-core` | Filters, effects, convolver, limiter, real-time engine, response calculation, preset import |
 | `koondsp-autoeq` | Curve parsing, alignment and smoothing, bundled targets, Levenberg–Marquardt solver |
 | `koondsp-ipc` | Messages between interface and service, with a blocking client |
 | `koondsp-daemon` | PipeWire streams, output detection, profiles and settings |
-| `koondsp-ui` | Interface, themes, plot geometry and translations |
+| `koondsp-ui` | Interface, tray icon, themes, plot geometry and translations |
 
 ## Releasing
 

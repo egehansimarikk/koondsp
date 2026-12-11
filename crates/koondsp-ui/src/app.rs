@@ -6,23 +6,33 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::mpsc,
 };
 
 use koondsp_autoeq::{Alignment, Curve, Options, Target, aligned, deviation, solve};
 use koondsp_core::{
-    DEFAULT_SAMPLE_RATE, Filter, FilterKind, Preset, eqapo,
-    response::{auto_preamp_db, chain_response_db, standard_grid},
+    DEFAULT_SAMPLE_RATE, Effects, Filter, FilterKind, Preset, bass, crossfeed,
+    eqapo::{self, ParseError},
+    graphic::{Layout, MAX_GAIN_DB},
+    import,
+    response::{POINTS_PER_OCTAVE, auto_preamp_db, chain_response_db, log_grid, standard_grid},
 };
 use koondsp_ipc::{AudioStatus, ErrorKind, Request, State};
-use slint::{ComponentHandle, Global, Model as _, ModelRc, SharedString, VecModel, Weak};
+use slint::{
+    CloseRequestResponse, ComponentHandle, Global, Model as _, ModelRc, SharedString, VecModel,
+    Weak,
+};
 
 use crate::{
-    AppWindow, Backend, Band, Device, Dialog, Notice, Readout, Theme, Tick,
+    AppWindow, Backend, Band, Device, Dialog, GraphicBand, Impulse, Notice, Readout, Theme, Tick,
+    TrayTexts,
     daemon::{Event, Link},
+    graphic::{self, Drag, Mode},
     meter::Meter,
     plot::Axes,
     settings::{Language, Settings},
     theme::{Accent, Preset as ThemePreset},
+    tray::{self, Command},
 };
 
 const FS: f64 = DEFAULT_SAMPLE_RATE;
@@ -55,7 +65,14 @@ struct Model {
     /// Used only while `auto_preamp` is off.
     manual_preamp: f64,
     auto_preamp: bool,
+    effects: Effects,
     selected: Option<usize>,
+
+    graphic_mode: Mode,
+    graphic_selected: usize,
+    /// Size of the area with the sliders.
+    graphic_size: (f64, f64),
+    graphic_drag: Option<Drag>,
 
     measurement: Option<Named>,
     custom_target: Option<Named>,
@@ -78,6 +95,10 @@ struct Model {
     wanted_profile: Option<String>,
     input_meter: Meter,
     output_meter: Meter,
+
+    is_visible: bool,
+    /// Whether a hidden window could be brought back from the tray.
+    has_tray: bool,
 }
 
 impl Model {
@@ -87,7 +108,12 @@ impl Model {
             filters: flat_bands(),
             manual_preamp: 0.0,
             auto_preamp: true,
+            effects: Effects::default(),
             selected: None,
+            graphic_mode: Mode::default(),
+            graphic_selected: 5,
+            graphic_size: (0.0, 0.0),
+            graphic_drag: None,
             measurement: None,
             custom_target: None,
             target: 0,
@@ -104,29 +130,60 @@ impl Model {
             wanted_profile: None,
             input_meter: Meter::default(),
             output_meter: Meter::default(),
+            is_visible: true,
+            has_tray: false,
         }
+    }
+
+    /// Filters of both equalizers, as far as they are in use.
+    fn equalizer_filters(&self) -> Vec<Filter> {
+        self.with_preamp(0.0).equalizer_filters()
+    }
+
+    /// The same together with the bass boost at its full effect.
+    fn all_filters(&self) -> Vec<Filter> {
+        let mut filters = self.equalizer_filters();
+        let bass = Some(self.effects.bass).filter(|b| b.enabled);
+        filters.extend(bass.map(|b| b.filter()));
+        filters
     }
 
     fn preamp(&self) -> f64 {
         if self.auto_preamp {
-            auto_preamp_db(&self.filters, FS)
+            auto_preamp_db(&self.equalizer_filters(), FS)
         } else {
             self.manual_preamp
         }
     }
 
     fn preset(&self) -> Preset {
+        self.with_preamp(self.preamp())
+    }
+
+    fn with_preamp(&self, preamp_db: f64) -> Preset {
         Preset {
-            preamp_db: self.preamp(),
+            preamp_db,
             filters: self.filters.clone(),
+            effects: self.effects.clone(),
         }
     }
 
-    fn apply_preset(&mut self, preset: Preset) {
-        self.auto_preamp = (preset.preamp_db - auto_preamp_db(&preset.filters, FS)).abs() < 0.02;
-        self.manual_preamp = preset.preamp_db;
-        self.filters = preset.filters;
+    /// Replaces preamp and parametric filters. Recognises a preamp that was calculated for them.
+    fn apply_equalizer(&mut self, preamp_db: f64, filters: Vec<Filter>) {
+        self.auto_preamp = (preamp_db - auto_preamp_db(&filters, FS)).abs() < 0.02;
+        self.manual_preamp = preamp_db;
+        self.filters = filters;
         self.selected = None;
+    }
+
+    /// Replaces everything.
+    fn apply_preset(&mut self, preset: Preset) {
+        let expected = auto_preamp_db(&preset.equalizer_filters(), FS);
+        self.apply_equalizer(preset.preamp_db, preset.filters);
+        self.auto_preamp = (preset.preamp_db - expected).abs() < 0.02;
+        self.effects = preset.effects;
+        self.graphic_drag = None;
+        self.limit_graphic_selection();
     }
 
     /// Takes over what the daemon plays. Returns whether anything changed.
@@ -136,28 +193,58 @@ impl Model {
         }
         if preset == Preset::default() {
             // Nothing was ever set. Show bands to start with instead of an empty graph.
-            if self.filters == flat_bands() {
+            if self.is_flat() {
                 return false;
             }
-            self.reset();
+            self.reset_equalizer();
+            self.effects = Effects::default();
+            self.limit_graphic_selection();
         } else {
             self.apply_preset(preset);
         }
         true
     }
 
-    fn reset(&mut self) {
-        self.apply_preset(Preset {
-            preamp_db: 0.0,
-            filters: flat_bands(),
-        });
+    fn is_flat(&self) -> bool {
+        self.filters == flat_bands() && self.effects.is_default()
+    }
+
+    fn reset_equalizer(&mut self) {
+        self.apply_equalizer(0.0, flat_bands());
+    }
+
+    fn set_graphic_layout(&mut self, layout: Layout) {
+        let previous = self.effects.graphic.layout.frequencies();
+        let freq = previous[self.graphic_selected.min(previous.len() - 1)];
+        self.effects.graphic.set_layout(layout);
+        let next = layout.frequencies().partition_point(|f| *f < freq);
+        self.graphic_selected = next;
+        self.graphic_drag = None;
+        self.limit_graphic_selection();
+    }
+
+    fn limit_graphic_selection(&mut self) {
+        let count = self.effects.graphic.layout.frequencies().len();
+        self.graphic_selected = self.graphic_selected.min(count - 1);
+    }
+
+    fn graphic_axes(&self) -> Axes {
+        let (width, height) = self.graphic_size;
+        graphic::axes(self.effects.graphic.layout, width, height)
+    }
+
+    /// Band and gain at a position among the sliders.
+    fn graphic_position(&self, x: f32, y: f32) -> (usize, f64) {
+        let axes = self.graphic_axes();
+        let band = graphic::band_at(self.effects.graphic.layout, &axes, x.into());
+        (band, axes.db_at(y.into()))
     }
 
     /// Whether the settings exist nowhere else.
     fn has_unsaved_work(&self) -> bool {
         match self.daemon.profile {
             Some(_) => self.daemon.modified,
-            None => self.preset() != Preset::default() && self.filters != flat_bands(),
+            None => self.preset() != Preset::default() && !self.is_flat(),
         }
     }
 
@@ -216,7 +303,15 @@ pub struct App {
     ui: Weak<AppWindow>,
     model: RefCell<Model>,
     bands: Rc<VecModel<Band>>,
+    graphic_bands: Rc<VecModel<GraphicBand>>,
     link: Option<Link>,
+    tray: RefCell<Option<Tray>>,
+}
+
+struct Tray {
+    states: mpsc::Sender<tray::State>,
+    /// What it shows now.
+    shown: tray::State,
 }
 
 impl App {
@@ -231,16 +326,21 @@ impl App {
             ui: ui.as_weak(),
             model: RefCell::new(Model::new(settings)),
             bands: Rc::default(),
+            graphic_bands: Rc::default(),
             link,
+            tray: RefCell::default(),
         });
 
         let backend = Backend::get(ui);
         backend.set_bands(ModelRc::from(app.bands.clone()));
+        backend.set_graphic_bands(ModelRc::from(app.graphic_bands.clone()));
         backend.set_version(env!("CARGO_PKG_VERSION").into());
         let accents: Vec<_> = Accent::PRESETS.iter().map(|a| a.color()).collect();
         backend.set_accent_presets(accents.as_slice().into());
 
         app.connect_equalizer(&backend);
+        app.connect_graphic(&backend);
+        app.connect_effects(&backend);
         app.connect_profiles(&backend);
         app.connect_plot(&backend);
         app.connect_autoeq(&backend);
@@ -260,13 +360,123 @@ impl App {
         app
     }
 
+    /// Takes part in the life of the window and shows an icon in the system tray. `commands`
+    /// receives what the user does there.
+    pub fn attach_tray(
+        self: &Rc<Self>,
+        states: mpsc::Sender<tray::State>,
+        commands: async_channel::Receiver<Command>,
+    ) {
+        *self.tray.borrow_mut() = Some(Tray {
+            states,
+            shown: tray::State::default(),
+        });
+        self.refresh_tray();
+        if let Some(ui) = self.ui.upgrade() {
+            let app = Rc::clone(self);
+            ui.window().on_close_requested(move || app.close_window());
+        }
+        let app = Rc::clone(self);
+        spawn(async move {
+            while let Ok(command) = commands.recv().await {
+                app.handle_command(command);
+            }
+        });
+    }
+
+    fn close_window(&self) -> CloseRequestResponse {
+        let keeps_running = {
+            let m = self.model.borrow();
+            m.settings.close_to_tray && m.has_tray
+        };
+        if keeps_running {
+            self.set_visible(false);
+        } else {
+            quit();
+        }
+        CloseRequestResponse::HideWindow
+    }
+
+    pub fn handle_command(&self, command: Command) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        match command {
+            Command::ShowWindow => {
+                // Wayland has no other way to raise a window that is behind others.
+                if self.model.borrow().is_visible {
+                    report(ui.hide());
+                }
+                report(ui.show());
+                self.set_visible(true);
+            }
+            Command::ToggleWindow => {
+                let is_visible = self.model.borrow().is_visible;
+                report(if is_visible { ui.hide() } else { ui.show() });
+                self.set_visible(!is_visible);
+            }
+            Command::SetEnabled(enabled) => self.set_enabled(enabled),
+            Command::SelectProfile(name) => {
+                self.select_profile(&name);
+                // Nobody would see the question otherwise.
+                let is_visible = self.model.borrow().is_visible;
+                if Backend::get(&ui).get_dialog() != Dialog::None && !is_visible {
+                    self.handle_command(Command::ShowWindow);
+                }
+            }
+            Command::Quit => quit(),
+            Command::TrayAvailable(is_available) => {
+                self.model.borrow_mut().has_tray = is_available;
+                Backend::get(&ui).set_tray_available(is_available);
+            }
+        }
+    }
+
+    fn set_visible(&self, is_visible: bool) {
+        self.model.borrow_mut().is_visible = is_visible;
+        if let Some(link) = &self.link {
+            link.set_hidden(!is_visible);
+        }
+        self.refresh_tray();
+    }
+
+    /// Passes on what the tray shows, if it has changed.
+    fn refresh_tray(&self) {
+        let (Some(ui), Some(tray)) = (self.ui.upgrade(), &mut *self.tray.borrow_mut()) else {
+            return;
+        };
+        let texts = TrayTexts::get(&ui);
+        let m = self.model.borrow();
+        let state = tray::State {
+            is_window_visible: m.is_visible,
+            is_connected: m.daemon.revision > 0,
+            enabled: m.enabled,
+            profiles: m.daemon.profiles.clone(),
+            profile: m.daemon.profile.clone(),
+            texts: tray::Texts {
+                show: texts.get_show().into(),
+                hide: texts.get_hide().into(),
+                enabled: texts.get_enabled().into(),
+                bypassed: texts.get_bypassed().into(),
+                profile: texts.get_profile().into(),
+                quit: texts.get_quit().into(),
+            },
+        };
+        if state != tray.shown {
+            tray.shown = state.clone();
+            // Fails if there is no tray, in which case nobody needs to know.
+            let _ = tray.states.send(state);
+        }
+    }
+
+    fn set_enabled(&self, enabled: bool) {
+        self.model.borrow_mut().enabled = enabled;
+        self.send(Request::SetEnabled { enabled });
+        self.refresh();
+        self.refresh_tray();
+    }
+
     fn connect_equalizer(self: &Rc<Self>, backend: &Backend<'_>) {
         let app = Rc::clone(self);
-        backend.on_set_dsp_enabled(move |enabled| {
-            app.model.borrow_mut().enabled = enabled;
-            app.send(Request::SetEnabled { enabled });
-            app.refresh();
-        });
+        backend.on_set_dsp_enabled(move |enabled| app.set_enabled(enabled));
         let app = Rc::clone(self);
         backend.on_select_band(move |i| {
             {
@@ -284,7 +494,7 @@ impl App {
             }
         });
         backend.on_remove_band(move || remove(()));
-        let reset = self.edit(|m, ()| m.reset());
+        let reset = self.edit(|m, ()| m.reset_equalizer());
         backend.on_reset_bands(move || reset(()));
 
         backend.on_set_band_enabled(self.edit_band(|f, on| f.enabled = on));
@@ -312,7 +522,9 @@ impl App {
         backend.on_import_preset(move || {
             let app = Rc::clone(&app);
             spawn(async move {
-                if let Some(path) = pick_file("Equalizer APO", &["txt"]).await {
+                if let Some(path) =
+                    pick_file("AutoEQ, Equalizer APO", &["txt", "json", "csv"]).await
+                {
                     app.import_preset(&path).await;
                 }
             });
@@ -324,26 +536,153 @@ impl App {
         });
     }
 
+    fn connect_graphic(self: &Rc<Self>, backend: &Backend<'_>) {
+        backend.on_set_graphic_enabled(self.edit(|m, on| m.effects.graphic.enabled = on));
+        backend.on_set_graphic_layout(self.edit(|m, i: i32| {
+            if let Some(&layout) = entry(&Layout::ALL, i) {
+                m.set_graphic_layout(layout);
+            }
+        }));
+        let app = Rc::clone(self);
+        backend.on_set_graphic_mode(move |i| {
+            if let Some(&mode) = entry(&Mode::ALL, i) {
+                app.model.borrow_mut().graphic_mode = mode;
+            }
+            app.refresh();
+        });
+        let app = Rc::clone(self);
+        backend.on_select_graphic_band(move |i| {
+            {
+                let mut m = app.model.borrow_mut();
+                m.graphic_selected = usize::try_from(i).unwrap_or(0);
+                m.limit_graphic_selection();
+            }
+            app.refresh();
+        });
+        let set_gain = self.edit(|m, (band, gain): (usize, f64)| {
+            let graphic = &mut m.effects.graphic;
+            // Drawing needs a movement; a typed number means just that band.
+            let mode = match m.graphic_mode {
+                Mode::Draw => Mode::Single,
+                mode => mode,
+            };
+            let mut drag = Drag::new(mode, graphic.layout, &graphic.gains, band, gain);
+            drag.move_to(band, gain, &mut graphic.gains);
+            m.graphic_selected = band;
+        });
+        let app = Rc::clone(self);
+        backend.on_set_graphic_gain(move |i, gain| {
+            let layout = app.model.borrow().effects.graphic.layout;
+            let band = usize::try_from(i).ok();
+            if let Some(band) = band.filter(|b| *b < layout.frequencies().len()) {
+                set_gain((band, limit(gain, (-MAX_GAIN_DB, MAX_GAIN_DB))));
+            }
+        });
+        let reset = self.edit(|m, ()| {
+            m.effects.graphic.gains.clear();
+            m.graphic_drag = None;
+        });
+        backend.on_reset_graphic(move || reset(()));
+
+        let app = Rc::clone(self);
+        backend.on_graphic_resized(move |width, height| {
+            app.model.borrow_mut().graphic_size = (width.into(), height.into());
+            app.refresh();
+        });
+        let press = self.edit(|m, (x, y)| {
+            let (band, gain) = m.graphic_position(x, y);
+            let graphic = &mut m.effects.graphic;
+            let drag = Drag::new(m.graphic_mode, graphic.layout, &graphic.gains, band, gain);
+            let drag = m.graphic_drag.insert(drag);
+            drag.move_to(band, gain, &mut graphic.gains);
+            m.graphic_selected = drag.band();
+        });
+        backend.on_graphic_pressed(move |x, y| press((x, y)));
+        let app = Rc::clone(self);
+        backend.on_graphic_dragged(move |x, y| {
+            {
+                let m = &mut *app.model.borrow_mut();
+                let (band, gain) = m.graphic_position(x, y);
+                let Some(drag) = &mut m.graphic_drag else {
+                    return;
+                };
+                drag.move_to(band, gain, &mut m.effects.graphic.gains);
+                m.graphic_selected = drag.band();
+            }
+            app.commit();
+        });
+        let app = Rc::clone(self);
+        backend.on_graphic_released(move || app.model.borrow_mut().graphic_drag = None);
+    }
+
+    fn connect_effects(self: &Rc<Self>, backend: &Backend<'_>) {
+        backend.on_set_bass_enabled(self.edit(|m, on| m.effects.bass.enabled = on));
+        backend
+            .on_set_bass_freq(self.edit(|m, v| m.effects.bass.freq = limit(v, bass::FREQ_RANGE)));
+        backend.on_set_bass_gain(
+            self.edit(|m, v| m.effects.bass.gain_db = limit(v, bass::GAIN_RANGE)),
+        );
+        backend.on_set_bass_q(self.edit(|m, v| m.effects.bass.q = limit(v, bass::Q_RANGE)));
+
+        backend.on_set_stereo_enabled(self.edit(|m, on| m.effects.stereo.enabled = on));
+        backend.on_set_stereo_width(
+            self.edit(|m, v| m.effects.stereo.width = limit(v, (0.0, 200.0)) / 100.0),
+        );
+
+        backend.on_set_crossfeed_enabled(self.edit(|m, on| m.effects.crossfeed.enabled = on));
+        backend.on_set_crossfeed_preset(self.edit(|m, i: i32| {
+            if let Some(preset) = entry(&crossfeed::Settings::PRESETS, i) {
+                // Choosing one means wanting to hear it.
+                m.effects.crossfeed = crossfeed::Settings {
+                    enabled: true,
+                    ..*preset
+                };
+            }
+        }));
+        backend.on_set_crossfeed_freq(
+            self.edit(|m, v| m.effects.crossfeed.freq = limit(v, crossfeed::FREQ_RANGE)),
+        );
+        backend.on_set_crossfeed_feed(
+            self.edit(|m, v| m.effects.crossfeed.feed_db = limit(v, crossfeed::FEED_RANGE)),
+        );
+
+        backend.on_set_convolver_enabled(self.edit(|m, on| m.effects.convolver.enabled = on));
+        backend.on_set_convolver_gain(self.edit(|m, v| {
+            m.effects.convolver.gain_db = limit(v, (-MAX_FILTER_GAIN, MAX_FILTER_GAIN));
+        }));
+        backend.on_select_impulse(self.edit(|m, i: i32| {
+            if let Some(name) = entry(&m.daemon.impulses, i) {
+                m.effects.convolver.impulse = Some(name.clone());
+                m.effects.convolver.enabled = true;
+            }
+        }));
+        let app = Rc::clone(self);
+        backend.on_import_impulse(move || {
+            let app = Rc::clone(&app);
+            spawn(async move {
+                if let Some(path) = pick_file("WAV", &["wav"]).await {
+                    app.import_impulse(&path);
+                }
+            });
+        });
+    }
+
+    /// The daemon copies the file and turns the convolver on.
+    fn import_impulse(&self, path: &Path) {
+        match path.to_str() {
+            Some(path) => self.send(Request::ImportImpulse { path: path.into() }),
+            // The protocol can only transport text.
+            None => self.notify(Notice::CannotRead, &file_name(path), 0),
+        }
+    }
+
     fn connect_profiles(self: &Rc<Self>, backend: &Backend<'_>) {
         let app = Rc::clone(self);
         backend.on_select_profile(move |i| {
-            let dialog = {
-                let mut m = app.model.borrow_mut();
-                let name = entry(&m.daemon.profiles, i).cloned();
-                // Choosing the same profile again is the way to undo all changes to it.
-                let is_pointless = name == m.daemon.profile && !m.daemon.modified;
-                let Some(name) = name.filter(|_| !is_pointless) else {
-                    return;
-                };
-                if !m.has_unsaved_work() {
-                    drop(m);
-                    app.send(Request::SelectProfile { name });
-                    return;
-                }
-                m.wanted_profile = Some(name);
-                Dialog::Discard
-            };
-            app.show_dialog(dialog);
+            let name = entry(&app.model.borrow().daemon.profiles, i).cloned();
+            if let Some(name) = name {
+                app.select_profile(&name);
+            }
         });
         let app = Rc::clone(self);
         backend.on_save_profile(move || {
@@ -388,6 +727,28 @@ impl App {
         });
     }
 
+    /// Loads a profile, or first asks whether unsaved changes may be lost.
+    fn select_profile(&self, name: &str) {
+        let name = name.to_owned();
+        let has_unsaved_work = {
+            let mut m = self.model.borrow_mut();
+            // Choosing the same profile again is the way to undo all changes to it.
+            if m.daemon.profile.as_ref() == Some(&name) && !m.daemon.modified {
+                return;
+            }
+            let has_unsaved_work = m.has_unsaved_work();
+            if has_unsaved_work {
+                m.wanted_profile = Some(name.clone());
+            }
+            has_unsaved_work
+        };
+        if has_unsaved_work {
+            self.show_dialog(Dialog::Discard);
+        } else {
+            self.send(Request::SelectProfile { name });
+        }
+    }
+
     fn confirm_dialog(&self, text: &str) {
         let Some(ui) = self.ui.upgrade() else { return };
         let dialog = Backend::get(&ui).get_dialog();
@@ -400,6 +761,12 @@ impl App {
                 to: text.to_owned(),
             }),
             (Dialog::Delete, Some(name)) => self.send(Request::DeleteProfile { name }),
+            (Dialog::DeleteImpulse, _) => {
+                let name = self.model.borrow().effects.convolver.impulse.clone();
+                if let Some(name) = name {
+                    self.send(Request::DeleteImpulse { name });
+                }
+            }
             (Dialog::Discard, _) => {
                 let wanted = self.model.borrow_mut().wanted_profile.take();
                 if let Some(name) = wanted {
@@ -576,6 +943,7 @@ impl App {
                 s.language = language;
             }
         }));
+        backend.on_set_close_to_tray(self.edit_settings(|s, on| s.close_to_tray = on));
     }
 
     /// Callback that changes the equalizer and then updates the screen and the daemon.
@@ -651,12 +1019,21 @@ impl App {
         let Ok(text) = read_text(path.to_owned()).await else {
             return self.notify(Notice::CannotRead, &name, 0);
         };
-        let Ok(mut import) = eqapo::parse(&text) else {
-            return self.notify(Notice::NoFiltersFound, &name, 0);
+        let import = match import::parse(&text) {
+            Ok(import) => import,
+            Err(ParseError::FrequencyResponse) => {
+                return self.notify(Notice::IsResponse, &name, 0);
+            }
+            Err(_) => return self.notify(Notice::NoFiltersFound, &name, 0),
         };
-        let excess = import.preset.filters.len().saturating_sub(MAX_BANDS);
-        import.preset.filters.truncate(MAX_BANDS);
-        self.model.borrow_mut().apply_preset(import.preset);
+        let Preset {
+            preamp_db,
+            mut filters,
+            ..
+        } = import.preset;
+        let excess = filters.len().saturating_sub(MAX_BANDS);
+        filters.truncate(MAX_BANDS);
+        self.model.borrow_mut().apply_equalizer(preamp_db, filters);
         self.commit();
         match import.warnings.len() + excess {
             0 => self.notify(Notice::Imported, &name, 0),
@@ -749,7 +1126,10 @@ impl App {
         self.model.borrow_mut().solving = false;
         match solution {
             Ok(solution) => {
-                self.model.borrow_mut().apply_preset(solution.preset);
+                let Preset {
+                    preamp_db, filters, ..
+                } = solution.preset;
+                self.model.borrow_mut().apply_equalizer(preamp_db, filters);
                 self.commit();
             }
             Err(e) => {
@@ -783,6 +1163,7 @@ impl App {
                     ErrorKind::InvalidName => Notice::InvalidName,
                     ErrorKind::NameTaken => Notice::NameTaken,
                     ErrorKind::NotFound => Notice::ProfileMissing,
+                    ErrorKind::InvalidImpulse => Notice::InvalidImpulse,
                     ErrorKind::Other => Notice::ServiceError,
                 };
                 self.notify(notice, &message, 0);
@@ -797,6 +1178,11 @@ impl App {
     }
 
     fn show_state(&self, backend: &Backend<'_>, state: State, adopt_sound: bool) {
+        self.take_over_state(backend, state, adopt_sound);
+        self.refresh_tray();
+    }
+
+    fn take_over_state(&self, backend: &Backend<'_>, state: State, adopt_sound: bool) {
         let mut guard = self.model.borrow_mut();
         let m = &mut *guard;
         let is_connected = state.revision > 0;
@@ -826,6 +1212,18 @@ impl App {
                 .collect();
             backend.set_devices(devices.as_slice().into());
         }
+        let impulses_changed = m.daemon.impulses != state.impulses;
+        if impulses_changed {
+            let names: Vec<SharedString> = state.impulses.iter().map(Into::into).collect();
+            backend.set_impulses(names.as_slice().into());
+        }
+        let impulse = state.impulse.as_ref().map(|i| Impulse {
+            channels: i.channels as i32,
+            sample_rate: i.sample_rate as f32 / 1000.0,
+            seconds: i.seconds as f32,
+            shortened: i.is_shortened,
+        });
+        backend.set_impulse_info(impulse.unwrap_or_default());
         backend.set_profile(index(&state.profile));
         backend.set_profile_name(state.profile.as_deref().unwrap_or_default().into());
         backend.set_profile_modified(state.modified);
@@ -834,14 +1232,16 @@ impl App {
         backend.set_active_device(active.map(|d| d.label.as_str()).unwrap_or_default().into());
         backend.set_active_device_assigned(active.is_some_and(|d| d.profile.is_some()));
 
+        let mut needs_refresh = impulses_changed;
         if adopt_sound {
-            let enabled_changed = m.enabled != m.daemon.enabled;
+            needs_refresh |= m.enabled != m.daemon.enabled;
             m.enabled = m.daemon.enabled;
             let preset = m.daemon.preset.clone();
-            if m.adopt(preset) || enabled_changed {
-                drop(guard);
-                self.refresh();
-            }
+            needs_refresh |= m.adopt(preset);
+        }
+        drop(guard);
+        if needs_refresh {
+            self.refresh();
         }
     }
 
@@ -884,6 +1284,8 @@ impl App {
         if let Err(e) = slint::select_bundled_translation(settings.language.code()) {
             eprintln!("koondsp-ui: cannot switch language: {e}");
         }
+        backend.set_close_to_tray(settings.close_to_tray);
+        self.refresh_tray();
     }
 
     fn refresh_targets(&self) {
@@ -909,7 +1311,7 @@ impl App {
         let mut guard = self.model.borrow_mut();
         let m = &mut *guard;
 
-        m.eq = chain_response_db(&m.filters, &m.grid, FS);
+        m.eq = chain_response_db(&m.all_filters(), &m.grid, FS);
         let predicted = m.predicted();
         // A range that changes under the pointer would make the dragged node run away.
         if !m.dragging {
@@ -919,17 +1321,6 @@ impl App {
         }
 
         let axes = m.axes;
-        let ticks = |ticks: Vec<(f64, String, bool)>| {
-            let ticks: Vec<Tick> = ticks
-                .into_iter()
-                .map(|(position, label, major)| Tick {
-                    position: position as f32,
-                    label: label.into(),
-                    major,
-                })
-                .collect();
-            ModelRc::from(ticks.as_slice())
-        };
         backend.set_x_ticks(ticks(axes.x_ticks()));
         backend.set_y_ticks(ticks(axes.y_ticks()));
 
@@ -959,16 +1350,7 @@ impl App {
         let selected = m.selected.filter(|i| *i < bands.len());
         backend.set_current(selected.map(|i| bands[i].clone()).unwrap_or_default());
         backend.set_selected(selected.map_or(-1, |i| i as i32));
-        // Changing rows in place keeps the elements alive while something is being dragged.
-        if bands.len() == self.bands.row_count() {
-            for (i, band) in bands.into_iter().enumerate() {
-                if self.bands.row_data(i).as_ref() != Some(&band) {
-                    self.bands.set_row_data(i, band);
-                }
-            }
-        } else {
-            self.bands.set_vec(bands);
-        }
+        update_rows(&self.bands, bands);
 
         backend.set_eq_curve(axes.line(&m.grid, &m.eq).into());
         backend.set_eq_area(axes.area(&m.grid, &m.eq).into());
@@ -999,8 +1381,38 @@ impl App {
         backend.set_treble_damping(m.options.treble_damping > 0.0);
         backend.set_solving(m.solving);
 
+        self.refresh_graphic(&backend, m);
+        refresh_effects(&backend, m);
+
         drop(guard);
         self.refresh_readout();
+    }
+
+    fn refresh_graphic(&self, backend: &Backend<'_>, m: &Model) {
+        let graphic = &m.effects.graphic;
+        let axes = m.graphic_axes();
+        let frequencies = graphic.layout.frequencies().iter().enumerate();
+        let bands: Vec<GraphicBand> = frequencies
+            .map(|(i, &freq)| GraphicBand {
+                label: graphic::label(freq).into(),
+                gain: graphic.gain(i) as f32,
+                x: axes.x(freq) as f32,
+                y: axes.y(graphic.gain(i)) as f32,
+            })
+            .collect();
+        backend.set_graphic_selected(m.graphic_selected as i32);
+        backend.set_graphic_current(bands.get(m.graphic_selected).cloned().unwrap_or_default());
+        update_rows(&self.graphic_bands, bands);
+
+        let freqs = log_grid(axes.min_freq, axes.max_freq, POINTS_PER_OCTAVE / 2);
+        let filters: Vec<Filter> = graphic.filters().collect();
+        let levels = chain_response_db(&filters, &freqs, FS);
+        backend.set_graphic_curve(axes.line(&freqs, &levels).into());
+        backend.set_graphic_area(axes.area(&freqs, &levels).into());
+        backend.set_graphic_ticks(ticks(axes.y_ticks()));
+        backend.set_graphic_enabled(graphic.enabled);
+        backend.set_graphic_layout(index_of(&Layout::ALL, &graphic.layout));
+        backend.set_graphic_mode(index_of(&Mode::ALL, &m.graphic_mode));
     }
 
     fn refresh_readout(&self) {
@@ -1020,6 +1432,70 @@ impl App {
             predicted: (measured + eq) as f32,
             eq: eq as f32,
         });
+    }
+}
+
+fn refresh_effects(backend: &Backend<'_>, m: &Model) {
+    let Effects {
+        bass,
+        convolver,
+        stereo,
+        crossfeed,
+        ..
+    } = &m.effects;
+    backend.set_bass_enabled(bass.enabled);
+    backend.set_bass_freq(bass.freq as f32);
+    backend.set_bass_gain(bass.gain_db as f32);
+    backend.set_bass_q(bass.q as f32);
+    backend.set_stereo_enabled(stereo.enabled);
+    backend.set_stereo_width((stereo.width * 100.0) as f32);
+    backend.set_crossfeed_enabled(crossfeed.enabled);
+    backend.set_crossfeed_freq(crossfeed.freq as f32);
+    backend.set_crossfeed_feed(crossfeed.feed_db as f32);
+    let preset = crossfeed::Settings::PRESETS
+        .iter()
+        .position(|p| (p.freq, p.feed_db) == (crossfeed.freq, crossfeed.feed_db));
+    backend.set_crossfeed_preset(preset.map_or(-1, |i| i as i32));
+    backend.set_convolver_enabled(convolver.enabled);
+    backend.set_convolver_gain(convolver.gain_db as f32);
+    let name = convolver.impulse.as_ref();
+    let index = m.daemon.impulses.iter().position(|i| Some(i) == name);
+    backend.set_impulse(index.map_or(-1, |i| i as i32));
+    backend.set_impulse_name(name.map(String::as_str).unwrap_or_default().into());
+}
+
+fn ticks(ticks: Vec<(f64, String, bool)>) -> ModelRc<Tick> {
+    let ticks: Vec<Tick> = ticks
+        .into_iter()
+        .map(|(position, label, major)| Tick {
+            position: position as f32,
+            label: label.into(),
+            major,
+        })
+        .collect();
+    ModelRc::from(ticks.as_slice())
+}
+
+/// Changes rows in place, which keeps the elements alive while something is being dragged.
+fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    if rows.len() != model.row_count() {
+        model.set_vec(rows);
+        return;
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
+    }
+}
+
+fn quit() {
+    report(slint::quit_event_loop());
+}
+
+fn report<E: std::fmt::Display>(result: Result<(), E>) {
+    if let Err(e) = result {
+        eprintln!("koondsp-ui: {e}");
     }
 }
 
@@ -1119,6 +1595,7 @@ mod tests {
             theme: ThemePreset::default(),
             accent: None,
             language,
+            close_to_tray: true,
         };
         let app = App::start(&ui, settings, None);
         Backend::get(&ui).invoke_plot_resized(900.0, 300.0);
@@ -1293,10 +1770,14 @@ mod tests {
                 ui: app.ui.clone(),
                 model: RefCell::new(Model::new(app.model.borrow().settings.clone())),
                 bands: Rc::default(),
+                graphic_bands: Rc::default(),
                 link: Some(link),
+                tray: RefCell::default(),
             });
             let backend = Backend::get(&ui);
             app.connect_equalizer(&backend);
+            app.connect_graphic(&backend);
+            app.connect_effects(&backend);
             app.connect_profiles(&backend);
             let device = |id: &str, active, profile: Option<&str>| koondsp_ipc::Device {
                 id: id.into(),
@@ -1315,6 +1796,8 @@ mod tests {
                 modified: false,
                 profiles: vec!["A".into(), "B".into()],
                 devices: vec![device("jack", true, None), device("buds", false, Some("A"))],
+                impulses: vec!["Hall".into(), "Room".into()],
+                impulse: None,
             };
             let mut this = Self {
                 ui,
@@ -1346,6 +1829,7 @@ mod tests {
         Preset {
             preamp_db: -1.0,
             filters: vec![Filter::new(FilterKind::Peaking, 500.0, gain, 1.0)],
+            ..Preset::default()
         }
     }
 
@@ -1476,5 +1960,171 @@ mod tests {
             panic!("expected a saved profile");
         };
         assert_eq!(name, "Yeni");
+    }
+
+    #[test]
+    fn effects_are_edited_and_sent() {
+        let t = Connected::new();
+        let backend = t.backend();
+        let sent = || match t.request() {
+            Request::SetPreset { preset } => preset.effects,
+            other => panic!("{other:?}"),
+        };
+        backend.invoke_set_bass_enabled(true);
+        assert!(sent().bass.enabled);
+        backend.invoke_set_bass_gain(99.0);
+        assert_eq!(sent().bass.gain_db, 18.0);
+        assert!(backend.get_auto_preamp() || backend.get_preamp() == -1.0);
+
+        backend.invoke_set_stereo_width(150.0);
+        assert_eq!(sent().stereo.width, 1.5);
+        assert_eq!(backend.get_stereo_width(), 150.0);
+
+        backend.invoke_set_crossfeed_preset(2);
+        let crossfeed = sent().crossfeed;
+        assert!(crossfeed.enabled);
+        assert_eq!((crossfeed.freq, crossfeed.feed_db), (650.0, 9.5));
+        assert_eq!(backend.get_crossfeed_preset(), 2);
+        backend.invoke_set_crossfeed_freq(800.0);
+        assert_eq!(sent().crossfeed.freq, 800.0);
+        assert_eq!(backend.get_crossfeed_preset(), -1);
+
+        backend.invoke_select_impulse(1);
+        let convolver = sent().convolver;
+        assert!(convolver.enabled);
+        assert_eq!(convolver.impulse.as_deref(), Some("Room"));
+        assert_eq!(backend.get_impulse(), 1);
+        backend.set_dialog(Dialog::DeleteImpulse);
+        backend.invoke_confirm_dialog("".into());
+        let delete = Request::DeleteImpulse {
+            name: "Room".into(),
+        };
+        assert_eq!(t.request(), delete);
+        t.app.import_impulse(Path::new("/tmp/a.wav"));
+        let import = Request::ImportImpulse {
+            path: "/tmp/a.wav".into(),
+        };
+        assert_eq!(t.request(), import);
+    }
+
+    #[test]
+    fn a_deleted_impulse_response_is_shown_as_missing() {
+        let mut t = Connected::new();
+        t.state.preset.effects.convolver.impulse = Some("Room".into());
+        t.report(0);
+        assert_eq!(t.backend().get_impulse(), 1);
+        t.state.impulses.pop();
+        // Even if the sound itself is not taken over.
+        t.report(7);
+        assert_eq!(t.backend().get_impulse(), -1);
+        assert_eq!(t.backend().get_impulse_name(), "Room");
+    }
+
+    #[test]
+    fn the_graphic_equalizer_is_drawn_with_the_pointer() {
+        let (ui, app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        backend.invoke_graphic_resized(1000.0, 300.0);
+        backend.invoke_set_graphic_enabled(true);
+        // Ten bands of 100 pixels; 10 pixels are 1 dB.
+        let gains = || app.model.borrow().effects.graphic.gains.clone();
+        backend.invoke_graphic_pressed(250.0, 90.0);
+        backend.invoke_graphic_dragged(655.0, 100.0);
+        backend.invoke_graphic_released();
+        backend.invoke_graphic_dragged(655.0, 0.0);
+        assert_eq!(gains()[..4], [0.0, 0.0, 5.0, 0.0]);
+        assert_eq!(backend.get_graphic_selected(), 2);
+        assert_eq!(backend.get_graphic_current().label, "125");
+        // The preamp makes room for it, and the graph of the other page shows it.
+        assert!((backend.get_preamp() + 5.0).abs() < 0.05);
+
+        backend.invoke_set_graphic_mode(2);
+        backend.invoke_graphic_pressed(50.0, 150.0);
+        backend.invoke_graphic_dragged(450.0, 110.0);
+        backend.invoke_graphic_released();
+        assert_eq!(gains()[..5], [0.0, 1.0, 2.0, 3.0, 4.0]);
+
+        backend.invoke_set_graphic_layout(1);
+        assert_eq!(backend.get_graphic_bands().row_count(), 31);
+        assert_eq!(backend.get_graphic_current().label, "500");
+        backend.invoke_set_graphic_mode(1);
+        backend.invoke_set_graphic_gain(30, 6.0);
+        assert!(gains()[30] == 6.0 && gains()[29] > 4.0 && gains()[20] == 0.0);
+        backend.invoke_set_graphic_gain(31, 6.0);
+        backend.invoke_select_graphic_band(99);
+        assert_eq!(backend.get_graphic_selected(), 30);
+        backend.invoke_reset_graphic();
+        assert_eq!(backend.get_preamp(), 0.0);
+
+        // Resetting the parametric bands leaves the effects alone.
+        backend.invoke_set_graphic_gain(3, 2.0);
+        backend.invoke_reset_bands();
+        assert!(app.model.borrow().effects.graphic.enabled);
+        assert!(backend.get_auto_preamp() && backend.get_preamp() < -1.0);
+    }
+
+    #[test]
+    fn json_and_csv_presets_are_imported_without_touching_the_effects() {
+        let (ui, app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        backend.invoke_set_crossfeed_preset(0);
+        let dir = tempfile::tempdir().unwrap();
+        let import = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            pollster::block_on(app.import_preset(&path));
+            (backend.get_notice(), app.model.borrow().filters.len())
+        };
+        let json =
+            r#"{"preamp": -3.0, "filters": [{"type": "PEAKING", "fc": 90, "q": 1, "gain": 3}]}"#;
+        assert_eq!(import("a.json", json), (Notice::Imported, 1));
+        assert!(backend.get_auto_preamp());
+        let csv = "type,fc,gain,q\nPK,90,3,1\nLSC,100,2,0.7\n";
+        assert_eq!(import("a.csv", csv), (Notice::Imported, 2));
+        let response = "frequency,raw\n20,1\n";
+        assert_eq!(import("b.csv", response), (Notice::IsResponse, 2));
+        assert_eq!(import("b.json", "{"), (Notice::NoFiltersFound, 2));
+        assert!(app.model.borrow().effects.crossfeed.enabled);
+    }
+
+    #[test]
+    fn the_tray_follows_the_application_and_controls_it() {
+        let mut t = Connected::new();
+        let (states, shown) = mpsc::channel();
+        *t.app.tray.borrow_mut() = Some(Tray {
+            states,
+            shown: tray::State::default(),
+        });
+        t.report(0);
+        let state = shown.try_recv().unwrap();
+        assert!(state.is_window_visible && state.is_connected && state.enabled);
+        assert_eq!(state.profile.as_deref(), Some("B"));
+        assert_eq!(state.texts.quit, "Quit");
+        t.report(0);
+        assert!(shown.try_recv().is_err(), "nothing has changed");
+
+        t.app.handle_command(Command::SetEnabled(false));
+        assert_eq!(t.request(), Request::SetEnabled { enabled: false });
+        assert!(!t.backend().get_dsp_enabled());
+        assert!(!shown.try_recv().unwrap().enabled);
+        t.app.handle_command(Command::SelectProfile("A".into()));
+        assert_eq!(t.request(), Request::SelectProfile { name: "A".into() });
+
+        // Without a tray, a hidden window would be lost. Closing then means quitting.
+        t.app.handle_command(Command::TrayAvailable(true));
+        assert!(t.backend().get_tray_available());
+        t.app.close_window();
+        assert!(!shown.try_recv().unwrap().is_window_visible);
+
+        // Unsaved changes bring the window back, because there is a question to answer.
+        t.state.modified = true;
+        t.state.enabled = false;
+        t.report(2);
+        t.app.handle_command(Command::SelectProfile("A".into()));
+        assert!(t.requests.try_recv().is_err());
+        assert_eq!(t.backend().get_dialog(), Dialog::Discard);
+        assert!(t.app.model.borrow().is_visible);
+        t.app.handle_command(Command::ToggleWindow);
+        assert!(!t.app.model.borrow().is_visible);
     }
 }

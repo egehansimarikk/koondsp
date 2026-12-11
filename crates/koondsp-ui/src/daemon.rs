@@ -6,7 +6,11 @@ use std::{
     collections::VecDeque,
     io,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -15,6 +19,8 @@ use koondsp_ipc::{Client, ErrorKind, Meters, Request, Response, State};
 
 /// How often meters and changes made elsewhere are read.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// The same while the window is hidden and only the tray icon has to be up to date.
+const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// How often a missing daemon is looked for.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -39,6 +45,7 @@ pub enum Event {
 pub struct Link {
     requests: mpsc::Sender<Request>,
     sent: Cell<u64>,
+    is_hidden: Arc<AtomicBool>,
 }
 
 impl Link {
@@ -47,6 +54,8 @@ impl Link {
     pub fn start(socket: Option<PathBuf>) -> (Self, async_channel::Receiver<Event>) {
         let (requests, request_receiver) = mpsc::channel();
         let (events, event_receiver) = async_channel::unbounded();
+        let is_hidden = Arc::new(AtomicBool::new(false));
+        let hidden = Arc::clone(&is_hidden);
         thread::spawn(move || {
             let worker = Worker {
                 socket,
@@ -55,12 +64,14 @@ impl Link {
                 revision: 0,
                 pending: VecDeque::new(),
                 handled: 0,
+                is_hidden: hidden,
             };
             worker.run(&request_receiver);
         });
         let link = Self {
             requests,
             sent: Cell::new(0),
+            is_hidden,
         };
         (link, event_receiver)
     }
@@ -69,8 +80,12 @@ impl Link {
     #[cfg(test)]
     pub fn recording() -> (Self, mpsc::Receiver<Request>) {
         let (requests, receiver) = mpsc::channel();
-        let sent = Cell::new(0);
-        (Self { requests, sent }, receiver)
+        let link = Self {
+            requests,
+            sent: Cell::new(0),
+            is_hidden: Arc::default(),
+        };
+        (link, receiver)
     }
 
     /// Queues a request. Sounds that change faster than they can be sent are skipped, and only
@@ -79,6 +94,11 @@ impl Link {
         self.sent.set(self.sent.get() + 1);
         // The thread ends only together with the application.
         let _ = self.requests.send(request);
+    }
+
+    /// Saves work while nobody is looking at the meters.
+    pub fn set_hidden(&self, is_hidden: bool) {
+        self.is_hidden.store(is_hidden, Relaxed);
     }
 
     /// Whether a state takes into account everything that was sent. If not, it is older than
@@ -100,12 +120,14 @@ struct Worker {
     pending: VecDeque<Request>,
     /// Number of requests that were answered or dropped.
     handled: u64,
+    is_hidden: Arc<AtomicBool>,
 }
 
 impl Worker {
     fn run(mut self, requests: &mpsc::Receiver<Request>) {
         loop {
             let interval = match self.synchronise() {
+                Ok(Ok(())) if self.is_hidden.load(Relaxed) => HIDDEN_POLL_INTERVAL,
                 Ok(Ok(())) => POLL_INTERVAL,
                 Ok(Err(Closed)) => return,
                 Err(_) => {
@@ -196,7 +218,7 @@ impl Worker {
         if let Some(state) = newest {
             self.revision = state.revision;
             events.push(Event::State {
-                state: Box::new(state),
+                state,
                 handled: self.handled,
             });
         }
@@ -216,6 +238,7 @@ mod tests {
             preset: Preset {
                 preamp_db,
                 filters: Vec::new(),
+                ..Preset::default()
             },
         }
     }
@@ -271,7 +294,7 @@ mod tests {
                             state.revision += 1;
                         }
                         Response::State {
-                            state: state.clone(),
+                            state: Box::new(state.clone()),
                         }
                     }
                 };
@@ -314,6 +337,7 @@ mod tests {
             revision: 0,
             pending: VecDeque::new(),
             handled: 0,
+            is_hidden: Arc::default(),
         };
         let select = || Request::SelectProfile { name: "a".into() };
         let sent = [

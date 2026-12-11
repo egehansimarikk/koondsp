@@ -10,6 +10,10 @@ use koondsp_core::response::{MAX_FREQ, MIN_FREQ};
 pub struct Axes {
     pub width: f64,
     pub height: f64,
+    /// Frequency at the left edge, in Hz.
+    pub min_freq: f64,
+    /// Frequency at the right edge, in Hz.
+    pub max_freq: f64,
     /// Level at the bottom edge, in dB.
     pub min_db: f64,
     /// Level at the top edge, in dB.
@@ -21,6 +25,8 @@ impl Default for Axes {
         Self {
             width: 0.0,
             height: 0.0,
+            min_freq: MIN_FREQ,
+            max_freq: MAX_FREQ,
             min_db: -15.0,
             max_db: 15.0,
         }
@@ -29,7 +35,7 @@ impl Default for Axes {
 
 impl Axes {
     pub fn x(&self, freq: f64) -> f64 {
-        self.width * (freq / MIN_FREQ).ln() / (MAX_FREQ / MIN_FREQ).ln()
+        self.width * (freq / self.min_freq).ln() / (self.max_freq / self.min_freq).ln()
     }
 
     pub fn y(&self, db: f64) -> f64 {
@@ -38,7 +44,7 @@ impl Axes {
 
     pub fn freq_at(&self, x: f64) -> f64 {
         let fraction = (x / self.width.max(1.0)).clamp(0.0, 1.0);
-        MIN_FREQ * (MAX_FREQ / MIN_FREQ).powf(fraction)
+        self.min_freq * (self.max_freq / self.min_freq).powf(fraction)
     }
 
     pub fn db_at(&self, y: f64) -> f64 {
@@ -90,7 +96,7 @@ impl Axes {
         [10.0, 100.0, 1000.0, 10_000.0]
             .iter()
             .flat_map(|decade| (1..10).map(move |i| (f64::from(i) * decade, i)))
-            .filter(|(f, _)| (MIN_FREQ..=MAX_FREQ).contains(f))
+            .filter(|(f, _)| (self.min_freq..=self.max_freq).contains(f))
             .map(|(f, digit)| {
                 let label = match digit {
                     1 | 2 | 5 if f >= 1000.0 => format!("{}k", f / 1000.0),
@@ -128,6 +134,8 @@ mod tests {
     const AXES: Axes = Axes {
         width: 900.0,
         height: 300.0,
+        min_freq: MIN_FREQ,
+        max_freq: MAX_FREQ,
         min_db: -15.0,
         max_db: 15.0,
     };

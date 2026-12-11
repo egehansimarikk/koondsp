@@ -19,6 +19,7 @@ use thiserror::Error;
 
 use crate::{
     biquad::{BUTTERWORTH_Q, Filter, FilterKind},
+    effects::Effects,
     preset::Preset,
 };
 
@@ -37,7 +38,7 @@ pub struct Import {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
-    /// One-based line number.
+    /// One-based line number, or the position in the list of filters for JSON.
     pub line: usize,
     pub reason: Reason,
 }
@@ -67,8 +68,13 @@ impl fmt::Display for Warning {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
-    #[error("the file contains no Equalizer APO preamp or filter lines")]
+    #[error("the file contains no preamp and no filters")]
     NothingFound,
+    /// A table of levels, such as the `.csv` files in AutoEq's results.
+    #[error("the file contains a frequency response instead of filters")]
+    FrequencyResponse,
+    #[error("the file is damaged: {0}")]
+    Damaged(String),
 }
 
 /// Parses the text of an Equalizer APO configuration file.
@@ -120,6 +126,7 @@ pub fn parse(text: &str) -> Result<Import, ParseError> {
         preset: Preset {
             preamp_db: preamp.unwrap_or(0.0),
             filters,
+            effects: Effects::default(),
         },
         warnings,
     })
@@ -243,15 +250,19 @@ fn parse_filter(body: &str) -> Result<Option<Filter>, Reason> {
         };
     }
 
-    let in_range = filter.is_valid()
-        && (1.0..=96_000.0).contains(&filter.freq)
-        && filter.gain_db.abs() <= 60.0
-        && (0.01..=1000.0).contains(&filter.q);
-    if in_range {
+    if is_in_range(&filter) {
         Ok(Some(filter))
     } else {
         Err(Reason::OutOfRange)
     }
+}
+
+/// Whether a filter from a file is one that somebody may have meant.
+pub(crate) fn is_in_range(filter: &Filter) -> bool {
+    filter.is_valid()
+        && (1.0..=96_000.0).contains(&filter.freq)
+        && filter.gain_db.abs() <= 60.0
+        && (0.01..=1000.0).contains(&filter.q)
 }
 
 fn starts_with_ignore_case(s: &str, prefix: &str) -> bool {
@@ -280,7 +291,7 @@ fn number_after(s: &str, key: &str) -> Option<String> {
 }
 
 /// Reads the number at the start of `s`, after optional whitespace.
-fn take_number(s: &str) -> Option<String> {
+pub(crate) fn take_number(s: &str) -> Option<String> {
     let n: String = s
         .trim_start()
         .chars()
@@ -290,7 +301,7 @@ fn take_number(s: &str) -> Option<String> {
     n.contains(|c: char| c.is_ascii_digit()).then_some(n)
 }
 
-fn parse_decimal(s: &str) -> Option<f64> {
+pub(crate) fn parse_decimal(s: &str) -> Option<f64> {
     s.replace(',', ".").parse().ok()
 }
 
@@ -478,6 +489,7 @@ mod tests {
         let preset = Preset {
             preamp_db: -4.5,
             filters,
+            ..Preset::default()
         };
         let import = parse(&write(&preset)).unwrap();
         assert!(import.warnings.is_empty());
@@ -505,6 +517,7 @@ mod tests {
         let exact = Preset {
             preamp_db: -6.3,
             filters: vec![],
+            ..Preset::default()
         };
         assert!(write(&exact).starts_with("Preamp: -6.30 dB\n"));
     }

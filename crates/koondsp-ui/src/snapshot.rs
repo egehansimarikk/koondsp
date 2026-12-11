@@ -5,7 +5,8 @@
 
 use std::{error::Error, fs::File, path::Path, rc::Rc, time::Duration};
 
-use koondsp_ipc::{AudioStatus, Device, Meters, State};
+use koondsp_core::{Preset as Sound, graphic::Layout};
+use koondsp_ipc::{AudioStatus, Device, Impulse, Meters, State};
 use slint::{ComponentHandle, Global, Timer};
 
 use crate::{
@@ -14,7 +15,10 @@ use crate::{
     daemon::Event,
     settings::{Language, Settings},
     theme::Preset,
+    tray::Command,
 };
+
+const PAGES: [&str; 5] = ["equalizer", "graphic", "autoeq", "effects", "settings"];
 
 pub fn write_all(dir: &Path) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dir)?;
@@ -23,6 +27,7 @@ pub fn write_all(dir: &Path) -> Result<(), Box<dyn Error>> {
         theme: Preset::default(),
         accent: None,
         language: Language::English,
+        close_to_tray: true,
     };
     let app = App::start(&ui, settings, None);
     app.load_demo();
@@ -54,14 +59,18 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
         for (language, code) in ["en", "tr"].iter().enumerate() {
             backend.invoke_set_theme(theme as i32);
             backend.invoke_set_language(language as i32);
-            for (page, page_name) in ["equalizer", "autoeq", "settings"].iter().enumerate() {
+            for (page, page_name) in PAGES.iter().enumerate() {
                 ui.set_page(page as i32);
                 backend.invoke_select_band(if page == 0 { 3 } else { -1 });
                 settle().await;
                 save(ui, &dir.join(format!("{page_name}-{name}-{code}.png")))?;
             }
             ui.set_page(0);
-            for (dialog, dialog_name) in [(Dialog::Rename, "rename"), (Dialog::Delete, "delete")] {
+            for (dialog, dialog_name) in [
+                (Dialog::Rename, "rename"),
+                (Dialog::Delete, "delete"),
+                (Dialog::DeleteImpulse, "delete-impulse"),
+            ] {
                 backend.set_dialog(dialog);
                 settle().await;
                 save(ui, &dir.join(format!("{dialog_name}-{name}-{code}.png")))?;
@@ -69,6 +78,16 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
                 settle().await;
             }
         }
+    }
+
+    // The smallest window, in the language with the longer words.
+    ui.window().set_size(slint::LogicalSize::new(1020.0, 660.0));
+    backend.invoke_set_theme(0);
+    backend.invoke_set_graphic_enabled(true);
+    for (page, name) in PAGES.iter().enumerate() {
+        ui.set_page(page as i32);
+        settle().await;
+        save(ui, &dir.join(format!("{name}-small.png")))?;
     }
     Ok(())
 }
@@ -95,7 +114,7 @@ fn show_example(app: &App) {
         version: env!("CARGO_PKG_VERSION").into(),
         audio: AudioStatus::Running,
         enabled: true,
-        preset: app.preset(),
+        preset: with_effects(app.preset()),
         profile: Some("Studio IEM".into()),
         modified: true,
         profiles: ["Laptop", "Studio IEM", "Wireless"].map(Into::into).into(),
@@ -104,7 +123,15 @@ fn show_example(app: &App) {
             device("Speakers", true, false, None),
             device("Wireless headphones", false, false, Some("Wireless")),
         ],
+        impulses: vec!["Concert hall".into(), "Studio room".into()],
+        impulse: Some(Impulse {
+            channels: 4,
+            sample_rate: 48_000,
+            seconds: 1.84,
+            is_shortened: false,
+        }),
     };
+    app.handle_command(Command::TrayAvailable(true));
     app.handle_daemon_event(Event::State {
         state: Box::new(state),
         handled: 0,
@@ -113,6 +140,22 @@ fn show_example(app: &App) {
         input: [0.35, 0.3],
         output: [0.22, 0.19],
     }));
+}
+
+/// Turns effects on, without changing the predicted response on the AutoEQ page.
+fn with_effects(mut sound: Sound) -> Sound {
+    let effects = &mut sound.effects;
+    effects.graphic.layout = Layout::ThirdOctave;
+    let gain = |i: i32| (4.0 * (f64::from(i) / 5.0).cos() * 10.0).round() / 10.0;
+    effects.graphic.gains = (0..31).map(gain).collect();
+    effects.bass.gain_db = 4.5;
+    effects.crossfeed.enabled = true;
+    effects.convolver.enabled = true;
+    effects.convolver.impulse = Some("Studio room".into());
+    effects.convolver.gain_db = -2.0;
+    effects.stereo.enabled = true;
+    effects.stereo.width = 1.2;
+    sound
 }
 
 /// Gives layout and animations time to finish.

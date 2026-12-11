@@ -99,7 +99,8 @@ fn run_connection(session: &Arc<Mutex<Session>>) -> Result<Infallible, Box<dyn E
         .register();
 
     let devices = Devices::watch(&core)?;
-    let filter = Filter::new(&core, lock(session).connect_engine())?;
+    let engine = lock(session).connect_engine();
+    let filter = Filter::new(&core, engine)?;
     eprintln!("koondsp-daemon: connected to PipeWire");
     lock(session).set_audio_status(AudioStatus::Running);
 
@@ -111,6 +112,8 @@ fn run_connection(session: &Arc<Mutex<Session>>) -> Result<Infallible, Box<dyn E
         if let Some(message) = failure.borrow_mut().take() {
             return Err(message.into());
         }
+        // Before the outputs, whose profiles may need something prepared for the new rate.
+        lock(session).set_sample_rate(filter.sample_rate.load(Relaxed));
         if let Some((outputs, active)) = devices.take_settled(filter.playback.node_id()) {
             lock(session).set_outputs(outputs, active);
         }
@@ -123,6 +126,8 @@ struct Filter {
     _playback_listener: StreamListener<()>,
     _sink: StreamRc,
     playback: StreamRc,
+    /// Written by the event loop, read by the real-time thread.
+    sample_rate: Arc<AtomicU32>,
 }
 
 impl Filter {
@@ -158,7 +163,6 @@ impl Filter {
             },
         )?;
 
-        // Written by the event loop, read by the real-time thread.
         let sample_rate = Arc::new(AtomicU32::new(DEFAULT_SAMPLE_RATE as u32));
 
         let sink_listener = sink
@@ -185,6 +189,7 @@ impl Filter {
             .add_local_listener::<()>()
             .process({
                 let sink = sink.clone();
+                let sample_rate = Arc::clone(&sample_rate);
                 move |playback, ()| {
                     let rate = f64::from(sample_rate.load(Relaxed));
                     process(&mut engine, rate, &sink, playback);
@@ -209,6 +214,7 @@ impl Filter {
             _playback_listener: playback_listener,
             _sink: sink,
             playback,
+            sample_rate,
         })
     }
 }
