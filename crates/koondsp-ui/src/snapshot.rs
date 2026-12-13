@@ -45,7 +45,7 @@ pub fn write_all(dir: &Path) -> Result<(), Box<dyn Error>> {
         accent: None,
         language: Language::English,
         close_to_tray: true,
-        portal_autostart: false,
+        ..Settings::default()
     };
     let app = App::start(&ui, settings, None);
     app.load_demo();

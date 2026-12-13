@@ -11,6 +11,7 @@
 use std::{
     collections::HashMap,
     env, fs, io,
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -26,6 +27,11 @@ const ENTRY: &str = "autostart/io.github.egehansimarikk.koondsp-daemon.desktop";
 const DAEMON: &str = "koondsp-daemon";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Whether an engine listens at this socket.
+pub fn is_running(socket: &Path) -> bool {
+    UnixStream::connect(socket).is_ok()
+}
 
 pub fn is_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
@@ -82,7 +88,59 @@ impl Autostart {
 
     /// Whether the engine is nobody's responsibility while the interface runs.
     pub fn needs_child(&self) -> bool {
-        appimage().is_some() || !matches!(self.method(), Method::Systemd(_))
+        appimage().is_some()
+            || match self.method() {
+                Method::Systemd(systemd) => !systemd.is_enabled(),
+                _ => true,
+            }
+    }
+
+    pub fn uses_portal(&self) -> bool {
+        matches!(self.method(), Method::Portal)
+    }
+
+    /// Brings the system in line with the preferences when the interface starts. `configured` is
+    /// [`Settings::autostart_configured`](crate::settings::Settings::autostart_configured).
+    ///
+    /// On a fresh installation, the start on login is switched on, and the engine is started. In
+    /// preferences of an earlier version, what the system does already is taken over. Once done,
+    /// nothing is ever switched on again, but an enabled service that is not running is started.
+    ///
+    /// Returns whether the engine now starts on login, if that has to be remembered.
+    ///
+    /// # Errors
+    /// Fails if the start on login cannot be switched on. It is tried again next time.
+    pub fn set_up(
+        &self,
+        configured: Option<bool>,
+        portal_autostart: bool,
+        is_running: bool,
+    ) -> Result<Option<bool>> {
+        let result = match configured {
+            // Switched off with the means of the system, which only the user may undo.
+            Some(false) if self.is_blocked() => Some(false),
+            Some(false) => Some(self.set(true, !is_running)?),
+            None => Some(self.is_enabled().unwrap_or(portal_autostart)),
+            Some(true) => None,
+        };
+        // An installed package enables the service, but does not start it. On a fresh
+        // installation, it has been started above.
+        if configured != Some(false)
+            && !is_running
+            && let Method::Systemd(systemd) = self.method()
+            && systemd.is_enabled()
+        {
+            systemd.run(&["start"])?;
+        }
+        Ok(result)
+    }
+
+    fn is_blocked(&self) -> bool {
+        match self.method() {
+            Method::Systemd(systemd) => systemd.is_masked(),
+            Method::Entry(entry) => entry.file.exists() && !entry.is_enabled(),
+            Method::Portal | Method::Impossible => false,
+        }
     }
 
     /// `None` if the system does not tell. The portal does not.
@@ -130,6 +188,10 @@ impl Systemd {
         self.state().is_some_and(|s| s.starts_with("enabled"))
     }
 
+    fn is_masked(&self) -> bool {
+        self.state().is_some_and(|s| s.starts_with("masked"))
+    }
+
     fn run(&self, arguments: &[&str]) -> Result<()> {
         let output = Command::new(&self.0)
             .arg("--user")
@@ -144,7 +206,7 @@ impl Systemd {
 
     fn set(&self, enabled: bool, start_now: bool) -> Result<bool> {
         if enabled {
-            if self.state().is_some_and(|s| s.starts_with("masked")) {
+            if self.is_masked() {
                 self.run(&["unmask"])?;
             }
             self.run(if start_now {
@@ -325,6 +387,7 @@ mod tests {
              disable) rm -f state;;\n\
              unmask) rm state;;\n\
              mask) echo masked > state;;\n\
+             start);;\n\
              enable) [ \"$state\" = masked ] && {{ echo 'Unit is masked' >&2; exit 1; }}\n\
              echo enabled > state;;\n\
              esac\n",
@@ -358,6 +421,86 @@ mod tests {
         assert!(!systemd.set(false, false).unwrap());
         assert_eq!(systemd.state().as_deref(), Some("masked"));
         assert!(systemd.set(true, true).unwrap());
+    }
+
+    fn with_service(dir: &Path, global: &str) -> Autostart {
+        Autostart(OnceLock::from(Method::Systemd(systemd(dir, global))))
+    }
+
+    fn log(dir: &Path) -> String {
+        let log = fs::read_to_string(dir.join("log")).unwrap_or_default();
+        // Questions about the state change nothing.
+        log.lines()
+            .filter(|line| !line.contains("is-enabled"))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    }
+
+    #[test]
+    fn a_fresh_installation_enables_and_starts_the_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let autostart = with_service(dir.path(), "disabled");
+        assert!(autostart.needs_child());
+        let result = autostart.set_up(Some(false), false, false).unwrap();
+        assert_eq!(result, Some(true));
+        assert!(!autostart.needs_child());
+        let log = log(dir.path());
+        assert_eq!(log, "--user enable --now koondsp-daemon.service\n");
+    }
+
+    #[test]
+    fn a_running_engine_is_not_started_a_second_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let autostart = with_service(dir.path(), "disabled");
+        autostart.set_up(Some(false), false, true).unwrap();
+        assert_eq!(log(dir.path()), "--user enable koondsp-daemon.service\n");
+    }
+
+    #[test]
+    fn a_service_that_was_switched_off_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let autostart = with_service(dir.path(), "disabled");
+        // By the user in the interface, on this and every later start
+        assert_eq!(autostart.set_up(Some(true), false, false).unwrap(), None);
+        assert_eq!(autostart.is_enabled(), Some(false));
+        assert_eq!(log(dir.path()), "");
+
+        // By masking it, which even a fresh configuration respects
+        let autostart = with_service(dir.path(), "masked");
+        let result = autostart.set_up(Some(false), false, false).unwrap();
+        assert_eq!(result, Some(false));
+        assert_eq!(log(dir.path()), "");
+        assert!(autostart.needs_child());
+    }
+
+    #[test]
+    fn preferences_of_an_earlier_version_keep_what_the_system_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let autostart = with_service(dir.path(), "disabled");
+        let result = autostart.set_up(None, false, false).unwrap();
+        assert_eq!(result, Some(false));
+        assert_eq!(log(dir.path()), "");
+
+        // Enabled by the package, but not started yet
+        let autostart = with_service(dir.path(), "enabled");
+        let result = autostart.set_up(None, false, false).unwrap();
+        assert_eq!(result, Some(true));
+        assert_eq!(log(dir.path()), "--user start koondsp-daemon.service\n");
+    }
+
+    #[test]
+    fn a_fresh_installation_writes_an_autostart_entry_unless_one_is_switched_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let autostart = Autostart::in_directory(dir.path());
+        let result = autostart.set_up(Some(false), false, false).unwrap();
+        assert_eq!(result, Some(true));
+        assert!(autostart.needs_child());
+
+        let file = dir.path().join(ENTRY);
+        fs::write(&file, "[Desktop Entry]\nHidden=true\n").unwrap();
+        let result = autostart.set_up(Some(false), false, false).unwrap();
+        assert_eq!(result, Some(false));
+        assert!(fs::read_to_string(file).unwrap().contains("Hidden=true"));
     }
 
     #[test]

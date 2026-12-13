@@ -50,7 +50,9 @@ pub enum StoreError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Persistent {
-    pub enabled: bool,
+    /// Whether sound is processed. Version 0.1.0 called this `enabled`.
+    #[serde(alias = "enabled")]
+    pub dsp_enabled: bool,
     /// Sound for all devices without an assigned profile.
     pub general: General,
     /// Devices with an assigned profile, by [`Device::id`](koondsp_ipc::Device::id).
@@ -60,7 +62,7 @@ pub struct Persistent {
 impl Default for Persistent {
     fn default() -> Self {
         Self {
-            enabled: true,
+            dsp_enabled: true,
             general: General::default(),
             devices: BTreeMap::new(),
         }
@@ -375,7 +377,7 @@ pub mod tests {
         effects.liveprog.script = Some("builtin/hadamVerb".into());
         effects.liveprog.values = BTreeMap::from([("mix".into(), 12.5)]);
         let state = Persistent {
-            enabled: false,
+            dsp_enabled: false,
             general: General {
                 profile: Some("A".into()),
                 preset: everything,
@@ -391,6 +393,19 @@ pub mod tests {
         };
         store.write_state(&state).unwrap();
         assert_eq!(Store::open(dir.path().into()).unwrap().1, state);
+    }
+
+    #[test]
+    fn a_fresh_installation_processes_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Store::open(dir.path().into()).unwrap().1.dsp_enabled);
+    }
+
+    #[test]
+    fn sound_switched_off_in_version_0_1_0_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("state.toml"), "enabled = false").unwrap();
+        assert!(!Store::open(dir.path().into()).unwrap().1.dsp_enabled);
     }
 
     #[test]
@@ -584,7 +599,7 @@ pub mod tests {
     #[test]
     fn a_damaged_state_file_is_set_aside() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("state.toml"), "enabled = maybe").unwrap();
+        fs::write(dir.path().join("state.toml"), "dsp_enabled = maybe").unwrap();
         let (_, state) = Store::open(dir.path().into()).unwrap();
         assert_eq!(state, Persistent::default());
         assert!(dir.path().join("state.toml.bad").exists());

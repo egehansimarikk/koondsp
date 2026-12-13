@@ -53,7 +53,7 @@ license = "GPL-3.0-or-later"
 # Detection on a Debian-based build host yields library names that do not exist on Fedora.
 auto-req = "no"
 # These register the service like Fedora's macros %systemd_user_post, %systemd_user_preun and
-# %systemd_user_postun_with_restart. The presets of the distribution decide whether it is enabled.
+# %systemd_user_postun_with_restart. On a first installation, the preset in the package enables it for all users.
 post_install_script = """
 if [ $1 -eq 1 ] && [ -x /usr/lib/systemd/systemd-update-helper ]; then
     /usr/lib/systemd/systemd-update-helper install-user-units koondsp-daemon.service || :
@@ -73,6 +73,7 @@ assets = [
     { source = "target/release/koondsp-daemon", dest = "/usr/bin/koondsp-daemon", mode = "755" },
     { source = "target/release/koondsp-ui", dest = "/usr/bin/koondsp-ui", mode = "755" },
     { source = "../../packaging/systemd/koondsp-daemon.service", dest = "/usr/lib/systemd/user/koondsp-daemon.service", mode = "644" },
+    { source = "../../packaging/systemd/90-koondsp.preset", dest = "/usr/lib/systemd/user-preset/90-koondsp.preset", mode = "644" },
     { source = "../../packaging/io.github.egehansimarikk.koondsp.desktop", dest = "/usr/share/applications/io.github.egehansimarikk.koondsp.desktop", mode = "644" },
     { source = "../../packaging/io.github.egehansimarikk.koondsp.metainfo.xml", dest = "/usr/share/metainfo/io.github.egehansimarikk.koondsp.metainfo.xml", mode = "644" },
     { source = "../../assets/icons/io.github.egehansimarikk.koondsp.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.egehansimarikk.koondsp.svg", mode = "644" },

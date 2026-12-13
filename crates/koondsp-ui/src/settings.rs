@@ -47,9 +47,18 @@ pub struct Settings {
     pub language: Language,
     /// Whether closing the window leaves the application running in the system tray.
     pub close_to_tray: bool,
+    /// Whether the user wants the engine to start on login.
+    pub autostart_on_login: bool,
+    /// Whether that wish has been put into effect. `Some(false)` on a fresh installation, `None`
+    /// in preferences of version 0.1.0, which did not do so by itself.
+    #[serde(default)]
+    pub autostart_configured: Option<bool>,
     /// Whether the desktop portal was asked to start the engine on login. It cannot be asked
     /// for that later. Only used inside Flatpak.
     pub portal_autostart: bool,
+    /// Where the preferences were read from. Without it, nothing is saved.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -59,7 +68,10 @@ impl Default for Settings {
             accent: None,
             language: Language::from_environment(),
             close_to_tray: true,
+            autostart_on_login: true,
+            autostart_configured: Some(false),
             portal_autostart: false,
+            file: None,
         }
     }
 }
@@ -67,25 +79,43 @@ impl Default for Settings {
 impl Settings {
     /// Reads the preferences. Missing or damaged files yield the defaults.
     pub fn load() -> Self {
-        let Some(text) = path().and_then(|p| fs::read_to_string(p).ok()) else {
-            return Self::default();
+        path().map_or_else(Self::default, Self::load_from)
+    }
+
+    fn load_from(file: PathBuf) -> Self {
+        let settings = match fs::read_to_string(&file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                eprintln!("koondsp-ui: cannot read preferences: {e}");
+                Self::existing()
+            }
+            Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
+                eprintln!("koondsp-ui: ignoring damaged preferences: {e}");
+                Self::existing()
+            }),
         };
-        toml::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("koondsp-ui: ignoring damaged preferences: {e}");
-            Self::default()
-        })
+        Self {
+            file: Some(file),
+            ..settings
+        }
+    }
+
+    /// The defaults for an installation that has preferences, but none that can be read. It is
+    /// not a fresh one, so the start on login is left as it is.
+    fn existing() -> Self {
+        Self {
+            autostart_configured: None,
+            ..Self::default()
+        }
     }
 
     pub fn save(&self) {
-        let result = path()
-            .ok_or_else(|| io::Error::other("no configuration directory"))
-            .and_then(|path| {
-                if let Some(dir) = path.parent() {
-                    fs::create_dir_all(dir)?;
-                }
-                let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
-                fs::write(path, text)
-            });
+        let Some(path) = &self.file else { return };
+        let result = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| toml::to_string_pretty(self).map_err(io::Error::other))
+            .and_then(|text| fs::write(path, text));
         if let Err(e) = result {
             eprintln!("koondsp-ui: cannot save preferences: {e}");
         }
@@ -115,7 +145,10 @@ mod tests {
             accent: Accent::parse("#12AB9f"),
             language: Language::Turkish,
             close_to_tray: false,
+            autostart_on_login: false,
+            autostart_configured: Some(true),
             portal_autostart: true,
+            file: None,
         };
         let text = toml::to_string(&settings).unwrap();
         assert!(text.contains("accent = \"#12ab9f\""), "{text}");
@@ -129,6 +162,43 @@ mod tests {
         );
         // Files of earlier versions do not have this entry.
         assert!(toml::from_str::<Settings>("").unwrap().close_to_tray);
+    }
+
+    #[test]
+    fn a_fresh_installation_wants_the_engine_on_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("koondsp/ui.toml");
+        let settings = Settings::load_from(file.clone());
+        assert!(settings.autostart_on_login);
+        assert_eq!(settings.autostart_configured, Some(false));
+        // Saved before this was put into effect, it is still to be done.
+        settings.save();
+        assert_eq!(Settings::load_from(file), settings);
+    }
+
+    #[test]
+    fn switching_the_start_on_login_off_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ui.toml");
+        let mut settings = Settings::load_from(file.clone());
+        settings.autostart_on_login = false;
+        settings.autostart_configured = Some(true);
+        settings.save();
+        let settings = Settings::load_from(file);
+        assert!(!settings.autostart_on_login);
+        assert_eq!(settings.autostart_configured, Some(true));
+    }
+
+    #[test]
+    fn existing_preferences_are_not_taken_for_a_fresh_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ui.toml");
+        // Of version 0.1.0, and damaged
+        for text in ["theme = \"dark\"", "theme = 7"] {
+            fs::write(&file, text).unwrap();
+            let settings = Settings::load_from(file.clone());
+            assert_eq!(settings.autostart_configured, None, "{text}");
+        }
     }
 
     /// Missing entries would silently show up in English.

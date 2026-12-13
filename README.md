@@ -85,12 +85,20 @@ The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13) and P
 > Debian 12 have 0.4. There, *Kōon DSP Virtual Sink* is an ordinary output that you have to select
 > in the sound settings yourself.
 
-Then open Kōon DSP and turn on **Start background engine on login** under **Settings**. The engine
-processes the sound, whether the window is open or not. How it is started depends on the package:
+Then open Kōon DSP. The first time, it starts the engine and sets it to start on every login. The
+engine processes the sound, whether the window is open or not. To stop it from starting on login,
+turn off **Start background engine on login** under **Settings**; it stays off. The RPM also enables
+the service for all users when it is installed, through a systemd preset.
+
+> [!IMPORTANT]
+> Upgrading from 0.1.0 does not change what you have: if the engine does not start on login, turn the
+> setting on once.
+
+How the engine is started depends on the package:
 
 | Package | While the interface runs | On login |
 | --- | --- | --- |
-| RPM, archive | systemd user service | the same service, also with `systemctl --user enable --now koondsp-daemon` |
+| RPM, archive | systemd user service; by the interface if that is not enabled | the same service, also with `systemctl --user enable --now koondsp-daemon` |
 | AppImage | started by the interface if necessary | XDG autostart entry |
 | Flatpak | started by the interface if necessary | autostart entry of the desktop portal |
 

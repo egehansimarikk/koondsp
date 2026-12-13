@@ -36,22 +36,22 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/overview.png</image>
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.1/assets/screenshots/overview.png</image>
       <caption>All parts of the signal chain at a glance</caption>
       <caption xml:lang="tr">Sinyal zincirinin tüm parçaları bir bakışta</caption>
     </screenshot>
     <screenshot>
-      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/equalizer.png</image>
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.1/assets/screenshots/equalizer.png</image>
       <caption>Filters in the frequency response graph</caption>
       <caption xml:lang="tr">Frekans yanıtı grafiğinde filtreler</caption>
     </screenshot>
     <screenshot>
-      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/autoeq.png</image>
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.1/assets/screenshots/autoeq.png</image>
       <caption>Automatic correction of a headphone</caption>
       <caption xml:lang="tr">Bir kulaklığın otomatik düzeltilmesi</caption>
     </screenshot>
     <screenshot>
-      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.0/assets/screenshots/liveprog.png</image>
+      <image type="source" width="1180" height="800">https://raw.githubusercontent.com/egehansimarikk/koondsp/v0.1.1/assets/screenshots/liveprog.png</image>
       <caption>Effects written as scripts</caption>
       <caption xml:lang="tr">Betik olarak yazılmış efektler</caption>
     </screenshot>
@@ -69,6 +69,13 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.1" date="2026-12-13">
+      <url type="details">https://github.com/egehansimarikk/koondsp/releases/tag/v0.1.1</url>
+      <description>
+        <p>The background engine now starts on login and right away after a new installation. You can switch that off in the settings.</p>
+        <p xml:lang="tr">Arka plan motoru artık yeni kurulumdan sonra hemen ve her oturum açılışında başlıyor. Bunu ayarlardan kapatabilirsiniz.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-11">
       <url type="details">https://github.com/egehansimarikk/koondsp/releases/tag/v0.1.0</url>
       <description>

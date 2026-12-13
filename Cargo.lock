@@ -2503,7 +2503,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "koondsp-autoeq"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "koondsp-core",
  "thiserror 2.0.21",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "koondsp-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hound",
  "koondsp-liveprog",
@@ -2524,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "koondsp-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "koondsp-core",
  "koondsp-ipc",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "koondsp-ipc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "koondsp-core",
  "koondsp-liveprog",
@@ -2549,14 +2549,14 @@ dependencies = [
 
 [[package]]
 name = "koondsp-liveprog"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "koondsp-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "blocking",

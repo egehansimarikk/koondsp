@@ -218,7 +218,7 @@ impl Session {
             }
             Request::GetState => {}
             Request::SetEnabled { enabled } => {
-                self.persistent.enabled = enabled;
+                self.persistent.dsp_enabled = enabled;
                 self.changed();
             }
             Request::SetPreset { preset } => {
@@ -317,7 +317,7 @@ impl Session {
             revision: self.revision,
             version: env!("CARGO_PKG_VERSION").to_owned(),
             audio: self.audio,
-            enabled: self.persistent.enabled,
+            enabled: self.persistent.dsp_enabled,
             preset: self.preset.clone(),
             profile: self.profile.as_ref().map(|(name, _)| name.clone()),
             modified: self
@@ -475,7 +475,7 @@ impl Session {
                 let instance = attempt.result.as_ref().ok()?;
                 Some((Arc::clone(instance), attempt.values))
             }));
-            controls.set(&self.preset, self.persistent.enabled);
+            controls.set(&self.preset, self.persistent.dsp_enabled);
         }
     }
 
@@ -493,7 +493,7 @@ impl Session {
         let Some(script) = &mut self.script else {
             return;
         };
-        let is_heard = settings.enabled && self.persistent.enabled && self.controls.is_some();
+        let is_heard = settings.enabled && self.persistent.dsp_enabled && self.controls.is_some();
         let Some(program) = script.program.as_ref().ok().filter(|_| is_heard) else {
             // When it is turned on again, it starts over instead of playing old echoes.
             script.attempt = None;

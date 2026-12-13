@@ -468,11 +468,12 @@ impl App {
     }
 
     /// Lets the user choose whether the engine starts on login. `is_child` tells whether it will
-    /// end together with the interface.
+    /// end together with the interface. `set_up` delivers the result of [`Autostart::set_up`].
     pub fn attach_autostart(
         self: &Rc<Self>,
         autostart: Arc<Autostart>,
         is_child: Option<Arc<AtomicBool>>,
+        set_up: async_channel::Receiver<Result<Option<bool>, String>>,
     ) {
         *self.engine_is_child.borrow_mut() = is_child;
         let Some(ui) = self.ui.upgrade() else { return };
@@ -485,9 +486,34 @@ impl App {
         });
         let app = Rc::clone(self);
         spawn(async move {
+            // The switch stays unavailable until this is done.
+            if let Ok(result) = set_up.recv().await {
+                app.finish_set_up(result, autostart.uses_portal());
+            }
             let enabled = blocking::unblock(move || autostart.is_enabled()).await;
             app.show_autostart(enabled.unwrap_or(app.model.borrow().settings.portal_autostart));
         });
+    }
+
+    fn finish_set_up(&self, result: Result<Option<bool>, String>, uses_portal: bool) {
+        match result {
+            Ok(Some(enabled)) => self.remember_autostart(enabled, uses_portal),
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("koondsp-ui: cannot set up autostart: {e}");
+                self.notify(Notice::AutostartFailed, &e, 0);
+            }
+        }
+    }
+
+    fn remember_autostart(&self, enabled: bool, uses_portal: bool) {
+        let mut m = self.model.borrow_mut();
+        m.settings.autostart_on_login = enabled;
+        m.settings.autostart_configured = Some(true);
+        if uses_portal {
+            m.settings.portal_autostart = enabled;
+        }
+        m.settings.save();
     }
 
     async fn set_autostart(&self, autostart: Arc<Autostart>, enabled: bool) {
@@ -498,25 +524,23 @@ impl App {
         backend.set_autostart_ready(false);
         // An engine that runs without the service would be in its way.
         let start_now = !backend.get_daemon_connected();
-        let (result, actual) = blocking::unblock(move || {
+        let (result, actual, uses_portal) = blocking::unblock(move || {
             let result = autostart.set(enabled, start_now);
-            (result, autostart.is_enabled())
+            (result, autostart.is_enabled(), autostart.uses_portal())
         })
         .await;
         let before = self.model.borrow().settings.portal_autostart;
         let enabled = match result {
-            Ok(enabled) => enabled,
+            Ok(enabled) => {
+                self.remember_autostart(enabled, uses_portal);
+                enabled
+            }
             Err(e) => {
                 eprintln!("koondsp-ui: cannot change autostart: {e}");
                 self.notify(Notice::AutostartFailed, &e.to_string(), 0);
                 actual.unwrap_or(before)
             }
         };
-        if actual.is_none() && enabled != before {
-            let mut m = self.model.borrow_mut();
-            m.settings.portal_autostart = enabled;
-            m.settings.save();
-        }
         self.show_autostart(enabled);
     }
 
@@ -2074,7 +2098,7 @@ mod tests {
             accent: None,
             language,
             close_to_tray: true,
-            portal_autostart: false,
+            ..Settings::default()
         };
         let app = App::start(&ui, settings, None);
         Backend::get(&ui).invoke_plot_resized(900.0, 300.0);
@@ -2191,6 +2215,9 @@ mod tests {
         set(false);
         assert!(!backend.get_autostart() && backend.get_autostart_ready());
         assert_eq!(backend.get_notice(), Notice::None);
+        let settings = app.model.borrow().settings.clone();
+        assert!(!settings.autostart_on_login);
+        assert_eq!(settings.autostart_configured, Some(true));
 
         // A file where the directory should be
         let file = dir.path().join("file");
