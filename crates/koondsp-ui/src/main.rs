@@ -14,6 +14,7 @@ mod settings;
 mod snapshot;
 mod theme;
 mod tray;
+mod update;
 
 // Generated code is exempt from the lints of this workspace.
 #[allow(unsafe_code, clippy::all)]
@@ -25,6 +26,8 @@ use generated::*;
 use std::{
     env,
     error::Error,
+    os::unix::process::CommandExt,
+    process::Command,
     sync::{Arc, mpsc},
     thread,
 };
@@ -32,11 +35,17 @@ use std::{
 use slint::ComponentHandle;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // Read now: once an update has replaced the file, the system reports another path.
+    let program = env::current_exe()?;
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         None => {}
         Some("--version" | "-V") => {
             println!("koondsp-ui {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--check-update") => {
+            update::print_check(&program)?;
             return Ok(());
         }
         #[cfg(feature = "snapshot")]
@@ -84,9 +93,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     app.attach_tray(tray::start(commands), received);
     let is_child = engine.as_ref().map(engine::Engine::status);
     app.attach_autostart(autostart, is_child, set_up);
+    app.attach_updates(program.clone());
     ui.show()?;
     // Goes on while the window is hidden.
     slint::run_event_loop_until_quit()?;
+    if app.wants_restart() {
+        // Ends an engine of ours, so that the new interface starts the new one.
+        drop(engine);
+        // Only returns if it fails.
+        return Err(Command::new(program).exec().into());
+    }
     Ok(())
 }
 

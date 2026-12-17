@@ -213,6 +213,7 @@ mod tests {
             include_str!("../ui/liveprog.slint"),
             include_str!("../ui/overview.slint"),
             include_str!("../ui/plot.slint"),
+            include_str!("../ui/updates.slint"),
             include_str!("../ui/widgets.slint"),
         ]
         .concat();

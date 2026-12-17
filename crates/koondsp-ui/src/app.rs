@@ -2,7 +2,7 @@
 //! Connects the user interface with the equalizer model, the solver and the daemon.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
@@ -37,8 +37,8 @@ use slint::{
 };
 
 use crate::{
-    AppWindow, Backend, Band, Device, Dialog, GraphicBand, Impulse, Notice, Readout, ScriptParam,
-    ScriptProblem, Theme, Tick, TrayTexts,
+    AppWindow, Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Notice, Readout,
+    ScriptParam, ScriptProblem, Theme, Tick, TrayTexts, UpdateProblem, UpdateStatus,
     autostart::Autostart,
     daemon::{Event, Link},
     graphic::{self, Drag, Mode},
@@ -47,6 +47,7 @@ use crate::{
     settings::{Language, Settings},
     theme::{Accent, Preset as ThemePreset},
     tray::{self, Command},
+    update::{self, InstallMethod, Installer, Release, UpdateError},
 };
 
 const FS: f64 = DEFAULT_SAMPLE_RATE;
@@ -383,6 +384,12 @@ pub struct App {
     tray: RefCell<Option<Tray>>,
     /// Whether the engine will end together with the interface.
     engine_is_child: RefCell<Option<Arc<AtomicBool>>>,
+    /// The path of this program when it started. An update replaces the file.
+    program: RefCell<PathBuf>,
+    /// The release that has been found, and how this program was installed.
+    update: RefCell<Option<(InstallMethod, Release)>>,
+    /// Whether to start over once the event loop has ended.
+    restart: Cell<bool>,
 }
 
 struct Tray {
@@ -408,6 +415,9 @@ impl App {
             link,
             tray: RefCell::default(),
             engine_is_child: RefCell::default(),
+            program: RefCell::default(),
+            update: RefCell::default(),
+            restart: Cell::default(),
         });
 
         let backend = Backend::get(ui);
@@ -493,6 +503,166 @@ impl App {
             let enabled = blocking::unblock(move || autostart.is_enabled()).await;
             app.show_autostart(enabled.unwrap_or(app.model.borrow().settings.portal_autostart));
         });
+    }
+
+    /// Lets the user look for newer versions. `program` is the path of this program.
+    pub fn attach_updates(self: &Rc<Self>, program: PathBuf) {
+        *self.program.borrow_mut() = program.clone();
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.connect_updates(&Backend::get(&ui));
+        let app = Rc::clone(self);
+        spawn(async move {
+            let method = blocking::unblock(move || InstallMethod::of(&program)).await;
+            if let Some(ui) = app.ui.upgrade() {
+                Backend::get(&ui).set_install_kind(install_kind(method));
+            }
+        });
+    }
+
+    fn connect_updates(self: &Rc<Self>, backend: &Backend<'_>) {
+        let app = Rc::clone(self);
+        backend.on_check_update(move || {
+            let app = Rc::clone(&app);
+            spawn(async move { app.check_update().await });
+        });
+        let app = Rc::clone(self);
+        backend.on_install_update(move || {
+            let app = Rc::clone(&app);
+            spawn(async move { app.install_update().await });
+        });
+        let app = Rc::clone(self);
+        backend.on_open_release_page(move || {
+            let page = app.update.borrow().as_ref().map(|(_, r)| r.page());
+            if let Some(page) = page {
+                report(update::open_page(&page));
+            }
+        });
+        let app = Rc::clone(self);
+        backend.on_restart_app(move || {
+            app.restart.set(true);
+            quit();
+        });
+    }
+
+    /// Whether the user asked to start the new version.
+    pub fn wants_restart(&self) -> bool {
+        self.restart.get()
+    }
+
+    /// Whether a check or an installation is under way.
+    fn is_updating(backend: &Backend<'_>) -> bool {
+        matches!(
+            backend.get_update_status(),
+            UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Installing
+        )
+    }
+
+    async fn check_update(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let backend = Backend::get(&ui);
+        if Self::is_updating(&backend) {
+            return;
+        }
+        backend.set_update_status(UpdateStatus::Checking);
+        backend.set_update_command(SharedString::new());
+        let program = self.program.borrow().clone();
+        let result = blocking::unblock(move || {
+            let method = InstallMethod::of(&program);
+            update::latest_release().map(|release| (method, release))
+        })
+        .await;
+        self.show_release(&backend, result);
+    }
+
+    fn show_release(
+        &self,
+        backend: &Backend<'_>,
+        result: Result<(InstallMethod, Release), UpdateError>,
+    ) {
+        let (method, release) = match result {
+            Ok(found) => found,
+            Err(e) => {
+                *self.update.borrow_mut() = None;
+                backend.set_update_version(SharedString::new());
+                backend.set_update_can_install(false);
+                return show_update_error(backend, &e);
+            }
+        };
+        backend.set_install_kind(install_kind(method));
+        backend.set_update_version(release.version().into());
+        if !release.is_newer_than(env!("CARGO_PKG_VERSION")) {
+            backend.set_update_status(UpdateStatus::Latest);
+            return;
+        }
+        let asset = release.asset(method, std::env::consts::ARCH);
+        backend.set_update_can_install(method == InstallMethod::Deb && asset.is_some());
+        match asset {
+            // A package is installed with a button; its command shows up if that fails.
+            Some(asset) if method != InstallMethod::Deb => {
+                let command = method.command(&asset.name, update::is_atomic());
+                backend.set_update_command(command.unwrap_or_default().into());
+                backend.set_update_status(UpdateStatus::Available);
+            }
+            None if method != InstallMethod::Unknown => {
+                backend.set_update_problem(UpdateProblem::NoFile);
+                backend.set_update_status(UpdateStatus::Failed);
+            }
+            _ => backend.set_update_status(UpdateStatus::Available),
+        }
+        *self.update.borrow_mut() = Some((method, release));
+    }
+
+    async fn install_update(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let backend = Backend::get(&ui);
+        if Self::is_updating(&backend) || !backend.get_update_can_install() {
+            return;
+        }
+        let Some((InstallMethod::Deb, release)) = self.update.borrow().clone() else {
+            return;
+        };
+        let Some(asset) = release
+            .asset(InstallMethod::Deb, std::env::consts::ARCH)
+            .cloned()
+        else {
+            return;
+        };
+        backend.set_update_command(SharedString::new());
+        backend.set_update_status(UpdateStatus::Downloading);
+        let downloaded = blocking::unblock(move || update::download(&release, &asset)).await;
+        let package = match downloaded {
+            Ok(package) => package,
+            Err(e) => return show_update_error(&backend, &e),
+        };
+        backend.set_update_status(UpdateStatus::Installing);
+        let file = package.clone();
+        let installed = blocking::unblock(move || {
+            Installer::default().install(&file)?;
+            // The package is installed in any case; at worst the old engine runs until logout.
+            report(update::restart_service());
+            if let Some(dir) = file.parent() {
+                report(fs::remove_dir_all(dir));
+            }
+            Ok::<_, UpdateError>(())
+        })
+        .await;
+        self.finish_install(&backend, &package, installed);
+    }
+
+    fn finish_install(
+        &self,
+        backend: &Backend<'_>,
+        package: &Path,
+        result: Result<(), UpdateError>,
+    ) {
+        let Err(e) = result else {
+            backend.set_update_status(UpdateStatus::Installed);
+            return;
+        };
+        show_update_error(backend, &e);
+        // The download stays, so that it can be installed by hand.
+        let command = InstallMethod::Deb.command(&package.to_string_lossy(), false);
+        backend.set_update_command(command.unwrap_or_default().into());
     }
 
     fn finish_set_up(&self, result: Result<Option<bool>, String>, uses_portal: bool) {
@@ -1998,6 +2168,33 @@ fn show_health(backend: &Backend<'_>, health: Health) {
     backend.set_health_active(health.is_active);
 }
 
+const fn install_kind(method: InstallMethod) -> InstallKind {
+    match method {
+        InstallMethod::Deb => InstallKind::Deb,
+        InstallMethod::Rpm => InstallKind::Rpm,
+        InstallMethod::AppImage => InstallKind::AppImage,
+        InstallMethod::Archive => InstallKind::Archive,
+        InstallMethod::Flatpak => InstallKind::Flatpak,
+        InstallMethod::Unknown => InstallKind::Unknown,
+    }
+}
+
+fn show_update_error(backend: &Backend<'_>, error: &UpdateError) {
+    eprintln!("koondsp-ui: update: {error}");
+    let (problem, detail) = match error {
+        UpdateError::Network(e) => (UpdateProblem::Network, e.as_str()),
+        UpdateError::Checksum => (UpdateProblem::Checksum, ""),
+        UpdateError::File(e) => (UpdateProblem::File, e.as_str()),
+        UpdateError::NoPkexec => (UpdateProblem::NoPkexec, ""),
+        UpdateError::Cancelled => (UpdateProblem::Cancelled, ""),
+        UpdateError::NotAuthorized => (UpdateProblem::NotAuthorized, ""),
+        UpdateError::Install(e) => (UpdateProblem::Install, e.as_str()),
+    };
+    backend.set_update_problem(problem);
+    backend.set_update_detail(detail.into());
+    backend.set_update_status(UpdateStatus::Failed);
+}
+
 /// Changes rows in place, which keeps the elements alive while something is being dragged.
 fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
     if rows.len() != model.row_count() {
@@ -2337,6 +2534,9 @@ mod tests {
                 link: Some(link),
                 tray: RefCell::default(),
                 engine_is_child: RefCell::default(),
+                program: RefCell::default(),
+                update: RefCell::default(),
+                restart: Cell::default(),
             });
             let backend = Backend::get(&ui);
             app.connect_equalizer(&backend);
@@ -2424,6 +2624,65 @@ mod tests {
         // A hidden window must not leave the sound unprocessed.
         t.app.set_visible(false);
         assert_eq!(t.request(), Request::SetCompare { enabled: false });
+    }
+
+    /// A release with a file for every kind of installation on this computer.
+    fn release(version: &str) -> Release {
+        let repository = env!("CARGO_PKG_REPOSITORY");
+        let assets = [".deb", ".rpm"].map(|suffix| {
+            let name = format!("koondsp-{version}-{}{suffix}", std::env::consts::ARCH);
+            update::Asset {
+                browser_download_url: format!("{repository}/releases/download/v{version}/{name}"),
+                name,
+                digest: None,
+            }
+        });
+        Release {
+            tag_name: format!("v{version}"),
+            html_url: format!("{repository}/releases/tag/v{version}"),
+            assets: assets.into(),
+        }
+    }
+
+    #[test]
+    fn only_a_debian_package_is_installed_from_here() {
+        let (ui, app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        let show = |method, version| app.show_release(&backend, Ok((method, release(version))));
+
+        show(InstallMethod::Deb, "999.0.0");
+        assert_eq!(backend.get_update_status(), UpdateStatus::Available);
+        assert!(backend.get_update_can_install());
+        assert_eq!(backend.get_update_command(), "");
+
+        show(InstallMethod::Rpm, "999.0.0");
+        assert_eq!(backend.get_update_status(), UpdateStatus::Available);
+        assert!(!backend.get_update_can_install());
+        assert!(backend.get_update_command().contains("999.0.0"));
+
+        backend.set_update_command("".into());
+        show(InstallMethod::Archive, "999.0.0");
+        assert_eq!(backend.get_update_problem(), UpdateProblem::NoFile);
+        assert!(!backend.get_update_can_install());
+
+        show(InstallMethod::Deb, "0.0.1");
+        assert_eq!(backend.get_update_status(), UpdateStatus::Latest);
+    }
+
+    #[test]
+    fn a_failed_installation_says_how_to_do_it_by_hand() {
+        let (ui, app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        let package = Path::new("/tmp/x/koondsp.deb");
+        app.finish_install(&backend, package, Err(UpdateError::Cancelled));
+        assert_eq!(backend.get_update_status(), UpdateStatus::Failed);
+        assert_eq!(backend.get_update_problem(), UpdateProblem::Cancelled);
+        assert_eq!(
+            backend.get_update_command(),
+            "sudo apt install /tmp/x/koondsp.deb"
+        );
+        app.finish_install(&backend, package, Ok(()));
+        assert_eq!(backend.get_update_status(), UpdateStatus::Installed);
     }
 
     #[test]

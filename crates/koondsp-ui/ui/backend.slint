@@ -114,6 +114,12 @@ export struct Device {
     profile: int,
 }
 
+export enum InstallKind { unknown, deb, rpm, app-image, archive, flatpak }
+
+export enum UpdateStatus { idle, checking, latest, available, downloading, installing, installed, failed }
+
+export enum UpdateProblem { none, network, checksum, file, no-pkexec, cancelled, not-authorized, install, no-file }
+
 export global Backend {
     // Equalizer
     in property <bool> dsp-enabled: true;
@@ -397,6 +403,23 @@ export global Backend {
     // Whether that is known and can be changed now
     in property <bool> autostart-ready;
     callback set-autostart(enabled: bool);
+
+    // Updates
+    in property <InstallKind> install-kind;
+    in property <UpdateStatus> update-status;
+    in property <UpdateProblem> update-problem;
+    // What a failed program said
+    in property <string> update-detail;
+    // Of the latest release
+    in property <string> update-version;
+    // Whether it can be installed from here
+    in property <bool> update-can-install;
+    // What the user can type instead
+    in property <string> update-command;
+    callback check-update();
+    callback install-update();
+    callback open-release-page();
+    callback restart-app();
 
     // Snackbar
     in-out property <Notice> notice: Notice.none;

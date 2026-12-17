@@ -764,3 +764,84 @@ msgstr "Karşılaştır"
 
 msgid "Original"
 msgstr "Özgün"
+
+msgid "Updates"
+msgstr "Güncellemeler"
+
+msgid "Your software center updates the Flatpak."
+msgstr "Flatpak sürümünü yazılım merkeziniz günceller."
+
+msgid "Installed from the Debian package."
+msgstr "Debian paketinden kuruldu."
+
+msgid "Installed from the RPM package."
+msgstr "RPM paketinden kuruldu."
+
+msgid "Running as an AppImage."
+msgstr "AppImage olarak çalışıyor."
+
+msgid "Installed from the archive."
+msgstr "Arşivden kuruldu."
+
+msgid "Built or copied by hand."
+msgstr "Elle derlendi veya kopyalandı."
+
+msgid "Looking for updates…"
+msgstr "Güncellemeler aranıyor…"
+
+msgid "You have the latest version."
+msgstr "En son sürümü kullanıyorsunuz."
+
+msgid "Version {} is available."
+msgstr "{} sürümü yayımlandı."
+
+msgid "Downloading version {}…"
+msgstr "{} sürümü indiriliyor…"
+
+msgid "Installing. Your password may be asked for."
+msgstr "Kuruluyor. Parolanız istenebilir."
+
+msgid "Version {} is installed. Restart Kōon DSP to use it."
+msgstr "{} sürümü kuruldu. Kullanmak için Kōon DSP'yi yeniden başlatın."
+
+msgid "GitHub is only contacted when you ask."
+msgstr "GitHub'a yalnızca siz istediğinizde bağlanılır."
+
+msgid "Cannot reach GitHub: {}"
+msgstr "GitHub'a ulaşılamıyor: {}"
+
+msgid "The download is damaged or was changed. Nothing was installed."
+msgstr "İndirilen dosya bozuk veya değiştirilmiş. Hiçbir şey kurulmadı."
+
+msgid "Cannot save the download: {}"
+msgstr "İndirilen dosya kaydedilemiyor: {}"
+
+msgid "pkexec is missing. Install the update in a terminal:"
+msgstr "pkexec bulunamadı. Güncellemeyi uçbirimden kurun:"
+
+msgid "Cancelled. You can try again or install it in a terminal:"
+msgstr "İptal edildi. Yeniden deneyebilir veya uçbirimden kurabilirsiniz:"
+
+msgid "Not authorized. Install the update in a terminal:"
+msgstr "Yetki verilmedi. Güncellemeyi uçbirimden kurun:"
+
+msgid "Version {} has no file for this installation yet."
+msgstr "{} sürümünde bu kurulum için henüz bir dosya yok."
+
+msgid "The installation failed: {}"
+msgstr "Kurulum başarısız oldu: {}"
+
+msgid "Command to install the update"
+msgstr "Güncellemeyi kurma komutu"
+
+msgid "Check for updates"
+msgstr "Güncellemeleri denetle"
+
+msgid "Install update"
+msgstr "Güncellemeyi kur"
+
+msgid "Release page"
+msgstr "Sürüm sayfası"
+
+msgid "Restart Kōon DSP"
+msgstr "Kōon DSP'yi yeniden başlat"

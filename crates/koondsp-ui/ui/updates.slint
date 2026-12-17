@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Looking for and installing newer versions.
+
+import { Theme } from "theme.slint";
+import { Backend, InstallKind, UpdateProblem, UpdateStatus } from "backend.slint";
+import { Button, ButtonStyle, Card, Label } from "widgets.slint";
+
+export component UpdateCard inherits Card {
+    property <bool> busy: Backend.update-status == UpdateStatus.checking
+        || Backend.update-status == UpdateStatus.downloading
+        || Backend.update-status == UpdateStatus.installing;
+    property <bool> has-update: Backend.update-status == UpdateStatus.available
+        || (Backend.update-status == UpdateStatus.failed && Backend.update-version != "");
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 10px;
+        Label { text: @tr("Updates"); font-size: Theme.title; font-weight: 600; }
+        Label {
+            text: Backend.install-kind == InstallKind.flatpak ? @tr("Your software center updates the Flatpak.")
+                : Backend.install-kind == InstallKind.deb ? @tr("Installed from the Debian package.")
+                : Backend.install-kind == InstallKind.rpm ? @tr("Installed from the RPM package.")
+                : Backend.install-kind == InstallKind.app-image ? @tr("Running as an AppImage.")
+                : Backend.install-kind == InstallKind.archive ? @tr("Installed from the archive.")
+                : @tr("Built or copied by hand.");
+            color: Theme.scheme.on-surface-variant;
+        }
+        if Backend.install-kind != InstallKind.flatpak: Label {
+            text: Backend.update-status == UpdateStatus.checking ? @tr("Looking for updates…")
+                : Backend.update-status == UpdateStatus.latest ? @tr("You have the latest version.")
+                : Backend.update-status == UpdateStatus.available ? @tr("Version {} is available.", Backend.update-version)
+                : Backend.update-status == UpdateStatus.downloading ? @tr("Downloading version {}…", Backend.update-version)
+                : Backend.update-status == UpdateStatus.installing ? @tr("Installing. Your password may be asked for.")
+                : Backend.update-status == UpdateStatus.installed ? @tr("Version {} is installed. Restart Kōon DSP to use it.", Backend.update-version)
+                : Backend.update-status != UpdateStatus.failed ? @tr("GitHub is only contacted when you ask.")
+                : Backend.update-problem == UpdateProblem.network ? @tr("Cannot reach GitHub: {}", Backend.update-detail)
+                : Backend.update-problem == UpdateProblem.checksum ? @tr("The download is damaged or was changed. Nothing was installed.")
+                : Backend.update-problem == UpdateProblem.file ? @tr("Cannot save the download: {}", Backend.update-detail)
+                : Backend.update-problem == UpdateProblem.no-pkexec ? @tr("pkexec is missing. Install the update in a terminal:")
+                : Backend.update-problem == UpdateProblem.cancelled ? @tr("Cancelled. You can try again or install it in a terminal:")
+                : Backend.update-problem == UpdateProblem.not-authorized ? @tr("Not authorized. Install the update in a terminal:")
+                : Backend.update-problem == UpdateProblem.no-file ? @tr("Version {} has no file for this installation yet.", Backend.update-version)
+                : @tr("The installation failed: {}", Backend.update-detail);
+            color: Backend.update-status == UpdateStatus.failed ? Theme.scheme.error : Theme.scheme.on-surface;
+            wrap: word-wrap;
+            accessible-live-region: polite;
+        }
+        // Can be selected and copied.
+        if Backend.update-command != "": TextInput {
+            text: Backend.update-command;
+            read-only: true;
+            single-line: false;
+            wrap: word-wrap;
+            color: Theme.scheme.on-surface;
+            font-family: "monospace";
+            font-size: 13px;
+            accessible-role: text-input;
+            accessible-label: @tr("Command to install the update");
+        }
+        if Backend.install-kind != InstallKind.flatpak: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if Backend.update-status != UpdateStatus.installed: Button {
+                text: @tr("Check for updates");
+                enabled: !root.busy;
+                clicked => { Backend.check-update(); }
+            }
+            if root.has-update && Backend.update-can-install: Button {
+                text: @tr("Install update");
+                style: ButtonStyle.filled;
+                clicked => { Backend.install-update(); }
+            }
+            if root.has-update: Button {
+                text: @tr("Release page");
+                clicked => { Backend.open-release-page(); }
+            }
+            if Backend.update-status == UpdateStatus.installed: Button {
+                text: @tr("Restart Kōon DSP");
+                style: ButtonStyle.filled;
+                clicked => { Backend.restart-app(); }
+            }
+        }
+    }
+}

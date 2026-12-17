@@ -2,7 +2,8 @@
 
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme, Scheme } from "theme.slint";
-import { Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts } from "backend.slint";
+import { Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts, UpdateProblem, UpdateStatus } from "backend.slint";
+import { UpdateCard } from "updates.slint";
 import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, Meter, NavItem, Segmented, SliderRow, Switch } from "widgets.slint";
 import { ResponsePlot } from "plot.slint";
 import { GraphicPage } from "graphic.slint";
@@ -10,7 +11,7 @@ import { BassPage, ConvolverPage, ReverbPage, StagePage } from "effects.slint";
 import { LiveprogPage } from "liveprog.slint";
 import { OverviewPage } from "overview.slint";
 
-export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts }
+export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts, UpdateProblem, UpdateStatus }
 
 // Factory presets, each one click away. Scrolls sideways if there is not enough room.
 component PresetStrip inherits HorizontalLayout {
@@ -845,6 +846,7 @@ component SettingsPage inherits ScrollView {
                 }
             }
         }
+        UpdateCard { }
         if Backend.devices.length > 0: Card {
             VerticalLayout {
                 padding: 20px;
