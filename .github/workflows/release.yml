@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            file libclang-dev libfontconfig-dev libpipewire-0.3-dev pkg-config
+            dpkg-dev file libclang-dev libfontconfig-dev libpipewire-0.3-dev pkg-config
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -43,6 +43,12 @@ jobs:
 
           scripts/stage.sh staging
           tar --owner=0 --group=0 -C staging -czf "dist/$name.tar.gz" usr
+
+          scripts/build-deb.sh "dist/$name.deb"
+          # Installs cleanly, with all dependencies, and the programs start.
+          sudo apt-get install -y --no-install-recommends "./dist/$name.deb"
+          koondsp-daemon --version
+          koondsp-ui --version
 
           cargo install --locked cargo-generate-rpm@0.21.1
           cargo generate-rpm -p crates/koondsp-ui -o "dist/$name.rpm"

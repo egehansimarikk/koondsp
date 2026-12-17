@@ -13,3 +13,5 @@ Keywords=equalizer;EQ;DSP;AutoEQ;headphones;PipeWire;
 Keywords[tr]=ekolayzer;EQ;DSP;AutoEQ;kulaklık;ses;PipeWire;
 StartupNotify=true
 SingleMainWindow=true
+# The application id of the window, so that docks group it with this entry.
+StartupWMClass=io.github.egehansimarikk.koondsp

@@ -1,0 +1,17 @@
+Package: koondsp
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: egehansimarikk <egehansimarikk@users.noreply.github.com>
+Installed-Size: @SIZE@
+Section: sound
+Priority: optional
+Homepage: https://github.com/egehansimarikk/koondsp
+Depends: @DEPENDS@
+Recommends: pkexec, xdg-desktop-portal, xdg-utils
+Description: parametric equalizer with automatic headphone correction
+ Kōon DSP equalizes everything the computer plays through PipeWire. For
+ headphones it compares a measured frequency response with a target curve and
+ computes the filters that close the gap.
+ .
+ Automatic routing needs WirePlumber 0.5 or newer. With older versions, the
+ virtual sink has to be selected as the output by hand.

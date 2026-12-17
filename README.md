@@ -72,6 +72,7 @@ Replace `VERSION` with the version you downloaded.
 
 | System | Command |
 | --- | --- |
+| Debian, Ubuntu, PikaOS | `sudo apt install ./koondsp-VERSION-x86_64.deb` |
 | Fedora | `sudo dnf install ./koondsp-VERSION-x86_64.rpm` |
 | Fedora Atomic | `rpm-ostree install ./koondsp-VERSION-x86_64.rpm` |
 | Any, without installing | `chmod +x koondsp-VERSION-x86_64.AppImage && ./koondsp-VERSION-x86_64.AppImage` |
@@ -87,8 +88,8 @@ The packages need glibc 2.39 or newer (Fedora 40, Ubuntu 24.04, Debian 13) and P
 
 Then open Kōon DSP. The first time, it starts the engine and sets it to start on every login. The
 engine processes the sound, whether the window is open or not. To stop it from starting on login,
-turn off **Start background engine on login** under **Settings**; it stays off. The RPM also enables
-the service for all users when it is installed, through a systemd preset.
+turn off **Start background engine on login** under **Settings**; it stays off. The RPM and the Debian
+package also enable the service for all users when they are installed.
 
 > [!IMPORTANT]
 > Upgrading from 0.1.0 does not change what you have: if the engine does not start on login, turn the
@@ -98,7 +99,7 @@ How the engine is started depends on the package:
 
 | Package | While the interface runs | On login |
 | --- | --- | --- |
-| RPM, archive | systemd user service; by the interface if that is not enabled | the same service, also with `systemctl --user enable --now koondsp-daemon` |
+| RPM, Debian package, archive | systemd user service; by the interface if that is not enabled | the same service, also with `systemctl --user enable --now koondsp-daemon` |
 | AppImage | started by the interface if necessary | XDG autostart entry |
 | Flatpak | started by the interface if necessary | autostart entry of the desktop portal |
 
@@ -112,6 +113,31 @@ COPY koondsp-VERSION-x86_64.rpm /tmp/koondsp.rpm
 RUN dnf install -y /tmp/koondsp.rpm && rm /tmp/koondsp.rpm \
     && systemctl --global enable koondsp-daemon.service
 ```
+
+## Updating
+
+**Check for updates** under **Settings** looks at the latest release on GitHub. Nothing is contacted
+before you select it. What happens next depends on how Kōon DSP was installed:
+
+- **Debian package:** **Install update** downloads the new `.deb`, compares it with the release's
+  `SHA256SUMS` and installs it with `apt` through `pkexec`, which asks for your password. A running
+  engine service is restarted, and a button restarts the interface. If you cancel, or there is no
+  `pkexec`, the command to run in a terminal is shown.
+- **RPM, AppImage, archive:** the file to download and the command for it are shown.
+- **Flatpak:** your software center takes care of updates.
+
+`koondsp-ui --check-update` prints the same findings in a terminal without changing anything.
+
+## Comparing and watching
+
+- **Compare**, next to the DSP switch, plays the original at the loudness of the processed sound,
+  so that louder does not pass for better. The gain it needed is shown; it follows your changes.
+  Hiding or closing the window ends the comparison.
+- **Settings** shows the sample rate, the buffer (PipeWire's quantum), the share of each cycle the
+  engine needs, and how many buffers were dropped or late. The last number is counted by the engine
+  itself; `pw-top` shows PipeWire's own.
+- **Switch automatically** under **Output devices** turns the profiles per device off without
+  forgetting them.
 
 ## Correcting a headphone
 
@@ -198,6 +224,13 @@ sudo apt install gcc libclang-dev pkg-config libfontconfig-dev libpipewire-0.3-d
 
 cargo build --release
 ./target/release/koondsp-ui
+```
+
+A Debian package of that build, with the dependencies of the system it is built on (needs
+`dpkg-dev`):
+
+```sh
+scripts/build-deb.sh koondsp.deb
 ```
 
 The interface starts the engine next to it, unless one is running or the service is installed.

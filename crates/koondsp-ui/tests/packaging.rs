@@ -62,3 +62,34 @@ fn the_packages_contain_the_service_and_the_preset() {
     let script = rpm["post_install_script"].as_str().unwrap();
     assert!(script.contains("install-user-units koondsp-daemon.service"));
 }
+
+#[test]
+fn releases_contain_a_debian_package_that_the_updater_can_find() {
+    const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
+    // The updater looks for the suffix and the architecture in the name.
+    assert!(WORKFLOW.contains("name=\"koondsp-${GITHUB_REF_NAME#v}-$(uname -m)\""));
+    assert!(WORKFLOW.contains("scripts/build-deb.sh \"dist/$name.deb\""));
+    // Its checksum is listed with those of the other files.
+    let deb = WORKFLOW.find("scripts/build-deb.sh").unwrap();
+    assert!(deb < WORKFLOW.find("sha256sum -- * > SHA256SUMS").unwrap());
+}
+
+#[test]
+fn the_debian_package_is_laid_out_like_the_others_and_enables_the_service() {
+    const BUILD: &str = include_str!("../../../scripts/build-deb.sh");
+    const POSTINST: &str = include_str!("../../../packaging/debian/postinst");
+    assert!(BUILD.contains("scripts/stage.sh \"$root\""));
+    assert!(POSTINST.contains("unit=koondsp-daemon.service\n"));
+    assert!(POSTINST.contains("deb-systemd-helper --user enable \"$unit\""));
+    // deb-systemd-invoke knows no "try-restart" for user services.
+    assert!(POSTINST.contains("deb-systemd-invoke --user restart \"$unit\""));
+}
+
+#[test]
+fn docks_group_the_window_with_the_desktop_entry() {
+    const ENTRY: &str = include_str!("../../../packaging/io.github.egehansimarikk.koondsp.desktop");
+    const MAIN: &str = include_str!("../src/main.rs");
+    let id = "io.github.egehansimarikk.koondsp";
+    assert!(settings(ENTRY).any(|l| l == format!("StartupWMClass={id}")));
+    assert!(MAIN.contains(&format!("set_xdg_app_id(\"{id}\")")));
+}

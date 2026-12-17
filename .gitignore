@@ -2,6 +2,7 @@
 /dist
 *.AppImage
 *.rpm
+*.deb
 *.flatpak
 # Made by packaging/flatpak/generate-sources.py and flatpak-builder
 /packaging/flatpak/cargo-sources.json

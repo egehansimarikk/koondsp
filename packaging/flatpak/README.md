@@ -43,7 +43,7 @@ flatpak build-bundle repo koondsp.flatpak io.github.egehansimarikk.koondsp
    ```yaml
    - type: git
      url: https://github.com/egehansimarikk/koondsp.git
-     tag: v0.1.1
+     tag: v0.1.2
      commit: FULL_COMMIT_HASH
    ```
 

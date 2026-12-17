@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+if [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null; then
+    deb-systemd-invoke --user daemon-reload >/dev/null || true
+fi
+# Not masked on removal, which would also block an installation of another kind.
+if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
+    deb-systemd-helper --user purge koondsp-daemon.service >/dev/null || true
+fi

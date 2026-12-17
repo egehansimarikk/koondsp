@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+unit=koondsp-daemon.service
+
+case "$1" in
+configure | abort-upgrade | abort-deconfigure | abort-remove)
+    # The engine processes all sound, so it starts on login for all users. An administrator who
+    # disables that stays in charge: it is not enabled again by upgrades.
+    if command -v deb-systemd-helper >/dev/null; then
+        if deb-systemd-helper --quiet --user was-enabled "$unit"; then
+            deb-systemd-helper --user enable "$unit" >/dev/null || true
+        else
+            deb-systemd-helper --user update-state "$unit" >/dev/null || true
+        fi
+    fi
+    if [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null; then
+        deb-systemd-invoke --user daemon-reload >/dev/null || true
+        # On an upgrade, engines start over with the new program. It must be "restart": with
+        # --user, deb-systemd-invoke silently does nothing for "try-restart".
+        if [ -n "${2:-}" ]; then
+            deb-systemd-invoke --user restart "$unit" >/dev/null || true
+        fi
+    fi
+    ;;
+esac

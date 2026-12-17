@@ -590,6 +590,7 @@ impl App {
         };
         backend.set_install_kind(install_kind(method));
         backend.set_update_version(release.version().into());
+        backend.set_update_can_install(false);
         if !release.is_newer_than(env!("CARGO_PKG_VERSION")) {
             backend.set_update_status(UpdateStatus::Latest);
             return;
@@ -2665,8 +2666,10 @@ mod tests {
         assert_eq!(backend.get_update_problem(), UpdateProblem::NoFile);
         assert!(!backend.get_update_can_install());
 
+        show(InstallMethod::Deb, "999.0.0");
         show(InstallMethod::Deb, "0.0.1");
         assert_eq!(backend.get_update_status(), UpdateStatus::Latest);
+        assert!(!backend.get_update_can_install());
     }
 
     #[test]
