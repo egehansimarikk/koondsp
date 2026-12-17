@@ -123,6 +123,10 @@ export global Backend {
     in property <float> preamp;
     in property <bool> auto-preamp: true;
     callback set-dsp-enabled(enabled: bool);
+    // Whether the original plays at the loudness of the processed sound, and the gain for that
+    in property <bool> compare;
+    in property <float> compare-gain;
+    callback set-compare(enabled: bool);
     callback select-band(index: int);
     callback add-band();
     callback remove-band();
@@ -307,6 +311,18 @@ export global Backend {
     callback set-active-device-assigned(assigned: bool);
     // A profile index of -1 removes the assignment.
     callback assign-profile(device: int, profile: int);
+    // Whether devices with a profile switch to it
+    in property <bool> auto-switch: true;
+    callback set-auto-switch(enabled: bool);
+
+    // Health of the engine. A rate of 0 means that it has processed nothing yet.
+    in property <float> health-rate;
+    in property <int> health-buffer;
+    in property <float> health-buffer-ms;
+    // Percent of each cycle
+    in property <float> health-load;
+    in property <int> health-dropouts;
+    in property <bool> health-active;
 
     // Meters
     in property <Level> input-level: { left: -100, right: -100, peak: -100 };

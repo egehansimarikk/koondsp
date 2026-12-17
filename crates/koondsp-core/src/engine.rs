@@ -14,6 +14,10 @@
 //! Reverb and script have too much memory to exist twice. They run once, between the two faded
 //! parts of the chain, and change over by themselves in the same time.
 //!
+//! For comparisons, the original can be played instead at the loudness of the processed sound.
+//! The chain goes on running meanwhile, so that switching is instant and the loudness follows
+//! every change.
+//!
 //! Impulse responses and scripts are too large to be copied. The audio thread receives a reference,
 //! and [`Controls`] keeps another one for as long as the audio thread might use it, so that the
 //! memory is always freed on the control side.
@@ -22,7 +26,7 @@ use std::{
     f64::consts::PI,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
 };
 
@@ -36,6 +40,7 @@ use crate::{
     crossfeed::{self, Crossfeed},
     ddc, graphic,
     limiter::{Limiter, db_to_gain},
+    loudness::Matcher,
     preset::Preset,
     reverb::{self, Reverb},
     script::{Instance, Stage},
@@ -237,19 +242,29 @@ impl PeakTracker {
     }
 }
 
+/// Switches the level-matched original, and reports its level.
+#[derive(Debug, Default)]
+struct Comparison {
+    is_on: AtomicBool,
+    /// Bits of an `f32`.
+    gain_db: AtomicU32,
+}
+
 /// Creates a connected pair. The engine passes audio through until it receives a preset.
 #[must_use]
 pub fn create() -> (Controls, Engine) {
     let (input, output) = triple_buffer::triple_buffer(&Parameters::BYPASS);
     let peaks = Arc::new(PeakTracker::default());
+    let comparison = Arc::new(Comparison::default());
     let controls = Controls {
         parameters: input,
         peaks: Arc::clone(&peaks),
+        comparison: Arc::clone(&comparison),
         kernels: Kept::new(),
         scripts: Kept::new(),
         values: None,
     };
-    (controls, Engine::new(output, peaks))
+    (controls, Engine::new(output, peaks, comparison))
 }
 
 /// Control side of the engine.
@@ -257,6 +272,7 @@ pub fn create() -> (Controls, Engine) {
 pub struct Controls {
     parameters: triple_buffer::Input<Parameters>,
     peaks: Arc<PeakTracker>,
+    comparison: Arc<Comparison>,
     kernels: Kept<Kernel>,
     scripts: Kept<Instance>,
     /// Parameters of the script.
@@ -287,6 +303,18 @@ impl Controls {
         let (instance, values) = script.unzip();
         self.scripts.set(instance);
         self.values = values;
+    }
+
+    /// Plays the original at the loudness of the processed sound, to compare the two. Has no
+    /// effect while processing is off.
+    pub fn set_compare(&mut self, is_on: bool) {
+        self.comparison.is_on.store(is_on, Relaxed);
+    }
+
+    /// Gain in dB that the original needs to be as loud as the processed sound.
+    #[must_use]
+    pub fn match_gain_db(&self) -> f32 {
+        f32::from_bits(self.comparison.gain_db.load(Relaxed))
     }
 
     /// Returns the peaks since the last call and starts over.
@@ -481,10 +509,21 @@ pub struct Engine {
     reverb: Reverb,
     script: Stage,
     limiter: Limiter,
+
+    comparison: Arc<Comparison>,
+    matcher: Matcher,
+    /// Delays the original like the processed sound, and keeps it below the ceiling.
+    original: Limiter,
+    /// Share of the original in the output, between 0 and 1.
+    original_share: f64,
 }
 
 impl Engine {
-    fn new(parameters: triple_buffer::Output<Parameters>, peaks: Arc<PeakTracker>) -> Self {
+    fn new(
+        parameters: triple_buffer::Output<Parameters>,
+        peaks: Arc<PeakTracker>,
+        comparison: Arc<Comparison>,
+    ) -> Self {
         let sample_rate = crate::DEFAULT_SAMPLE_RATE;
         let chain = Chain::new(Parameters::BYPASS, sample_rate);
         let fade_length = (sample_rate * CROSSFADE_SECONDS) as usize;
@@ -501,6 +540,10 @@ impl Engine {
             reverb: Reverb::new(sample_rate),
             script: Stage::default(),
             limiter: Limiter::new(sample_rate),
+            comparison,
+            matcher: Matcher::new(sample_rate),
+            original: Limiter::new(sample_rate),
+            original_share: 0.0,
         }
     }
 
@@ -518,12 +561,13 @@ impl Engine {
             self.restart(sample_rate);
         }
         self.start_fade_if_changed();
+        let is_comparing = self.comparison.is_on.load(Relaxed);
 
         let mut peaks = [0f32; 4];
         for i in 0..frames {
             // A single NaN or infinity would otherwise stay in the filter memory for good.
             let input = read(i).map(|x| if x.is_finite() { x } else { 0.0 });
-            let output = self.process_frame(input.map(f64::from));
+            let output = self.process_frame(input.map(f64::from), is_comparing);
             write(i, output);
             for (peak, x) in peaks
                 .iter_mut()
@@ -533,6 +577,9 @@ impl Engine {
             }
         }
         self.peaks.record(peaks);
+        self.matcher.finish_block();
+        let gain_db = self.matcher.gain_db() as f32;
+        self.comparison.gain_db.store(gain_db.to_bits(), Relaxed);
         self.current.flush_denormals();
         self.reverb.flush_denormals();
         self.script.finish_block();
@@ -553,6 +600,8 @@ impl Engine {
         self.fade_length = ((sample_rate * CROSSFADE_SECONDS) as usize).max(1);
         self.fade_position = self.fade_length;
         self.limiter = Limiter::new(sample_rate);
+        self.original = Limiter::new(sample_rate);
+        self.matcher.restart(sample_rate);
     }
 
     /// Changes that arrive during a fade wait for its end; only the latest one is kept.
@@ -585,8 +634,8 @@ impl Engine {
     }
 
     #[inline]
-    fn process_frame(&mut self, frame: [f64; 2]) -> [f32; 2] {
-        let (frame, next_frame) = self.convolver.process(frame);
+    fn process_frame(&mut self, input: [f64; 2], is_comparing: bool) -> [f32; 2] {
+        let (frame, next_frame) = self.convolver.process(input);
         let mut output = self.current.process(frame);
         let mut limit = self.current.parameters.enabled;
         let is_fading = self.is_fading();
@@ -616,7 +665,37 @@ impl Engine {
                 self.next.parameters.script = None;
             }
         }
-        self.limiter.process(output, limit)
+        let processed = self.limiter.process(output, limit);
+        let is_processing = self.current.parameters.enabled;
+        if is_processing && !is_fading {
+            self.matcher.measure(input, processed.map(f64::from));
+        }
+        self.compare(input, processed, is_comparing && is_processing)
+    }
+
+    /// Fades between the processed sound and the original at the same loudness.
+    #[inline]
+    fn compare(&mut self, input: [f64; 2], processed: [f32; 2], is_comparing: bool) -> [f32; 2] {
+        let gain = self.matcher.next_gain();
+        // Runs all the time, so that its delay line is filled when it is needed.
+        let original = self.original.process(input.map(|x| x * gain), true);
+
+        // As long as the crossfade between two presets.
+        let step = 1.0 / self.fade_length as f64;
+        let share = if is_comparing {
+            (self.original_share + step).min(1.0)
+        } else {
+            (self.original_share - step).max(0.0)
+        };
+        self.original_share = share;
+        if share == 0.0 {
+            return processed;
+        }
+        let mut output = processed;
+        for (x, original) in output.iter_mut().zip(original) {
+            *x += (original - *x) * share as f32;
+        }
+        output
     }
 }
 
@@ -748,6 +827,89 @@ mod tests {
             .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
             .fold(0.0, f32::max);
         assert!(roughness < 0.002, "{roughness}");
+    }
+
+    /// A preset that is audibly louder or quieter than the original.
+    fn comparable(preamp_db: f64, gain_db: f64) -> Preset {
+        Preset {
+            preamp_db,
+            filters: vec![peaking(1000.0, gain_db)],
+            ..Preset::default()
+        }
+    }
+
+    #[test]
+    fn the_original_is_compared_at_the_loudness_of_the_processed_sound() {
+        for preset in [comparable(-12.0, 0.0), comparable(-6.0, 9.0)] {
+            let (mut controls, mut engine) = create();
+            controls.set(&preset, true);
+            let tone = sine(1000.0, 0.2, 0, 96_000);
+            let processed = peak(&run(&mut engine, &tone)[48_000..]);
+            controls.set_compare(true);
+            let output = run(&mut engine, &tone);
+            let original = peak(&output[48_000..]);
+            let difference = 20.0 * (original / processed).log10();
+            assert!(difference.abs() < 0.1, "{difference}");
+            let expected = 20.0 * (processed / 0.2).log10();
+            assert!((f64::from(controls.match_gain_db()) - expected).abs() < 0.1);
+            // Only the level differs from the input, delayed like the processed sound.
+            let delay = engine.limiter.latency();
+            let gain = original / 0.2;
+            for (out, sample) in output[48_000..].iter().zip(&tone[48_000 - delay..]) {
+                assert!((f64::from(*out) - f64::from(*sample) * gain).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_comparison_follows_changes_and_ignores_silence() {
+        let (mut controls, mut engine) = create();
+        controls.set(&comparable(-6.0, 0.0), true);
+        controls.set_compare(true);
+        let tone = sine(1000.0, 0.2, 0, 144_000);
+        run(&mut engine, &tone);
+        assert!((controls.match_gain_db() + 6.0).abs() < 0.1);
+        run(&mut engine, &vec![0.0; 144_000]);
+        assert!((controls.match_gain_db() + 6.0).abs() < 0.1);
+        // Changed while listening to the original.
+        controls.set(&comparable(-10.0, 0.0), true);
+        run(&mut engine, &tone);
+        run(&mut engine, &tone);
+        assert!((controls.match_gain_db() + 10.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn a_comparison_neither_clicks_nor_exceeds_the_ceiling() {
+        let (mut controls, mut engine) = create();
+        controls.set(&comparable(0.0, 12.0), true);
+        let mut output = Vec::new();
+        for block in 0..400 {
+            controls.set_compare(block % 3 == 0);
+            output.extend(run(&mut engine, &sine(100.0, 0.25, block * 480, 480)));
+        }
+        let roughness = output
+            .windows(3)
+            .skip(200)
+            .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+            .fold(0.0, f32::max);
+        assert!(roughness < 0.002, "{roughness}");
+
+        // A boost that asks for a much louder original.
+        controls.set(&comparable(0.0, 20.0), true);
+        run(&mut engine, &sine(1000.0, 0.09, 0, 96_000));
+        controls.set_compare(true);
+        let loud = run(&mut engine, &sine(1000.0, 0.99, 0, 9600));
+        assert!(peak(&loud) <= db_to_gain(CEILING_DB));
+    }
+
+    #[test]
+    fn there_is_nothing_to_compare_while_processing_is_off() {
+        let (mut controls, mut engine) = create();
+        controls.set(&comparable(-12.0, 0.0), false);
+        controls.set_compare(true);
+        let delay = engine.limiter.latency();
+        let input = sine(997.0, 0.5, 0, 9600);
+        assert_eq!(run(&mut engine, &input)[delay..], input[..9600 - delay]);
     }
 
     #[test]

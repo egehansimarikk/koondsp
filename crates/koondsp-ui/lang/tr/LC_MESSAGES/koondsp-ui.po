@@ -740,3 +740,27 @@ msgstr[1] "{n} filtre, kullanılan örnekleme hızına çevrilir"
 
 msgid "Bands"
 msgstr "Bantlar"
+
+msgid "Automatic switching is off"
+msgstr "Otomatik geçiş kapalı"
+
+msgid "{} kHz · buffer of {} frames ({} ms)"
+msgstr "{} kHz · {} karelik tampon ({} ms)"
+
+msgid "DSP load {} % · dropped or late buffers: {}"
+msgstr "DSP yükü %{} · atlanan veya geciken tamponlar: {}"
+
+msgid "Idle · dropped or late buffers: {}"
+msgstr "Boşta · atlanan veya geciken tamponlar: {}"
+
+msgid "Switch automatically"
+msgstr "Otomatik geçiş yap"
+
+msgid "All devices share one sound. The profiles chosen here are kept for later."
+msgstr "Tüm aygıtlar tek bir sesi paylaşır. Burada seçilen profiller sonrası için saklanır."
+
+msgid "Compare"
+msgstr "Karşılaştır"
+
+msgid "Original"
+msgstr "Özgün"

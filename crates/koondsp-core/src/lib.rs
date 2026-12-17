@@ -18,6 +18,7 @@ pub mod graphic;
 pub mod import;
 pub mod impulse;
 pub mod limiter;
+mod loudness;
 pub mod preset;
 pub mod response;
 pub mod reverb;

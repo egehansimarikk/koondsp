@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use koondsp_ipc::{Client, ErrorKind, Meters, Request, Response, State};
+use koondsp_ipc::{Client, ErrorKind, Health, Meters, Request, Response, State};
 
 /// How often meters and changes made elsewhere are read.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -32,7 +32,8 @@ pub enum Event {
         /// How many requests the state takes into account. See [`Link::is_current`].
         handled: u64,
     },
-    Meters(Meters),
+    /// What changes all the time.
+    Meters(Meters, Health),
     /// The daemon could not do what it was asked.
     Refused {
         kind: ErrorKind,
@@ -206,8 +207,13 @@ impl Worker {
             self.pending.pop_front();
             self.handled += 1;
         }
-        if let Response::Live { revision, meters } = client.request(&Request::Poll)? {
-            events.push(Event::Meters(meters));
+        if let Response::Live {
+            revision,
+            meters,
+            health,
+        } = client.request(&Request::Poll)?
+        {
+            events.push(Event::Meters(meters, health));
             let known = newest.as_ref().map_or(self.revision, |s| s.revision);
             if revision != known
                 && let Response::State { state } = client.request(&Request::GetState)?
@@ -247,7 +253,7 @@ mod tests {
     fn next(events: &async_channel::Receiver<Event>) -> Event {
         loop {
             match events.recv_blocking().unwrap() {
-                Event::Meters(_) => {}
+                Event::Meters(..) => {}
                 event => return event,
             }
         }
@@ -272,6 +278,7 @@ mod tests {
                     Request::Poll => Response::Live {
                         revision: state.revision,
                         meters: Meters::default(),
+                        health: Health::default(),
                     },
                     Request::DeleteProfile { .. } => {
                         let response = Response::Error {
@@ -284,6 +291,7 @@ mod tests {
                         let response = Response::Live {
                             revision: state.revision,
                             meters: Meters::default(),
+                            health: Health::default(),
                         };
                         write_message(&mut stream, &response).unwrap();
                         return;

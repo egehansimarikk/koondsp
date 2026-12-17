@@ -21,10 +21,13 @@ use koondsp_core::{
     impulse::Impulse,
     script::Instance,
 };
-use koondsp_ipc::{AudioStatus, Device, Meters, Request, Response, ScriptError, State};
+use koondsp_ipc::{AudioStatus, Device, Health, Meters, Request, Response, ScriptError, State};
 use koondsp_liveprog::{ErrorKind, Program, Values};
 
-use crate::store::{Assignment, Persistent, Store, StoreError, validate};
+use crate::{
+    health::{self, Monitor},
+    store::{Assignment, Persistent, Store, StoreError, validate},
+};
 
 /// Polls within this time share one reading, so that several clients all see every peak.
 const METER_INTERVAL: Duration = Duration::from_millis(25);
@@ -138,6 +141,10 @@ pub struct Session {
     script: Option<Script>,
     meters: Meters,
     meters_read: Option<Instant>,
+    /// Whether the original plays instead, for comparison. Not saved.
+    compare: bool,
+    monitor: Arc<Monitor>,
+    health: health::Reader,
 }
 
 impl Session {
@@ -158,6 +165,9 @@ impl Session {
             script: None,
             meters: Meters::default(),
             meters_read: None,
+            compare: false,
+            monitor: Arc::default(),
+            health: health::Reader::default(),
         };
         session.apply_sound_for_output();
         session
@@ -172,6 +182,11 @@ impl Session {
         self.script = None;
         self.update_engine();
         engine
+    }
+
+    /// Where the real-time thread reports how it is doing.
+    pub fn monitor(&self) -> Arc<Monitor> {
+        Arc::clone(&self.monitor)
     }
 
     pub fn set_audio_status(&mut self, status: AudioStatus) {
@@ -214,12 +229,26 @@ impl Session {
                 return Ok(Response::Live {
                     revision: self.revision,
                     meters: self.read_meters(),
+                    health: self.read_health(),
                 });
             }
             Request::GetState => {}
             Request::SetEnabled { enabled } => {
                 self.persistent.dsp_enabled = enabled;
                 self.changed();
+            }
+            Request::SetAutoSwitch { enabled } => {
+                if self.persistent.auto_switch != enabled {
+                    self.persistent.auto_switch = enabled;
+                    self.apply_sound_for_output();
+                }
+            }
+            Request::SetCompare { enabled } => {
+                if self.compare != enabled {
+                    self.compare = enabled;
+                    self.revision += 1;
+                    self.update_engine();
+                }
             }
             Request::SetPreset { preset } => {
                 validate(&preset)?;
@@ -318,6 +347,8 @@ impl Session {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             audio: self.audio,
             enabled: self.persistent.dsp_enabled,
+            auto_switch: self.persistent.auto_switch,
+            compare: self.compare,
             preset: self.preset.clone(),
             profile: self.profile.as_ref().map(|(name, _)| name.clone()),
             modified: self
@@ -341,9 +372,20 @@ impl Session {
         })
     }
 
-    /// Assignment of the device in use.
+    /// The device in use, if its own assignment decides about the sound.
+    fn switching_device(&self) -> Option<&str> {
+        self.active
+            .as_deref()
+            .filter(|_| self.persistent.auto_switch)
+    }
+
+    /// Assignment that applies now.
     fn active_assignment(&mut self) -> Option<&mut Assignment> {
-        self.persistent.devices.get_mut(self.active.as_ref()?)
+        let device = self
+            .active
+            .as_ref()
+            .filter(|_| self.persistent.auto_switch)?;
+        self.persistent.devices.get_mut(device)
     }
 
     /// Loads what belongs to the current output: its own sound, or else the general one.
@@ -416,7 +458,7 @@ impl Session {
     }
 
     fn assign(&mut self, device: &str, profile: Option<String>) -> Result<(), StoreError> {
-        let is_active = self.active.as_deref() == Some(device);
+        let is_active = self.switching_device() == Some(device);
         let Some(profile) = profile else {
             self.persistent.devices.remove(device);
             self.unsaved = true;
@@ -476,6 +518,7 @@ impl Session {
                 Some((Arc::clone(instance), attempt.values))
             }));
             controls.set(&self.preset, self.persistent.dsp_enabled);
+            controls.set_compare(self.compare);
         }
     }
 
@@ -561,13 +604,19 @@ impl Session {
         if !self.meters_read.is_some_and(is_recent) {
             let peaks = self.controls.as_ref().map(Controls::take_peaks);
             let peaks = peaks.unwrap_or_default();
+            let gain = self.controls.as_ref().map(Controls::match_gain_db);
             self.meters = Meters {
                 input: peaks.input,
                 output: peaks.output,
+                match_gain_db: gain.unwrap_or_default(),
             };
             self.meters_read = Some(Instant::now());
         }
         self.meters
+    }
+
+    fn read_health(&mut self) -> Health {
+        self.health.read(&self.monitor)
     }
 }
 
@@ -1016,6 +1065,52 @@ mod tests {
         assert_eq!(&ask(&mut s, select(BASS)).preset, bass);
         plug(&mut s, &[BUDS], Some(BUDS));
         assert_eq!(state(&mut s).profile.as_deref(), Some("factory/vocal"));
+    }
+
+    #[test]
+    fn without_automatic_switching_all_devices_share_one_sound() {
+        let (dir, mut s) = prepared();
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        assign(&mut s, BUDS, Some("B"));
+        let auto = |enabled| Request::SetAutoSwitch { enabled };
+        let st = ask(&mut s, auto(false));
+        assert!(!st.auto_switch);
+
+        plug(&mut s, &[JACK, BUDS], Some(BUDS));
+        let st = state(&mut s);
+        assert_eq!((st.preset, st.profile), (sound(9.0), None));
+        // Assignments are kept and can still be changed, silently.
+        assert_eq!(st.devices[1].profile.as_deref(), Some("B"));
+        assert_eq!(assign(&mut s, BUDS, Some("A")).preset, sound(9.0));
+        assert_eq!(ask(&mut s, select("B")).preset, sound(2.0));
+        s.save().unwrap();
+
+        // It stays off after a restart, and turning it on takes effect at once.
+        let mut s = open(&dir);
+        plug(&mut s, &[BUDS], Some(BUDS));
+        assert_eq!(state(&mut s).preset, sound(2.0));
+        assert_eq!(ask(&mut s, auto(true)).preset, sound(1.0));
+    }
+
+    #[test]
+    fn comparing_reaches_the_engine_and_the_clients() {
+        let (_dir, mut s) = prepared();
+        let mut engine = s.connect_engine();
+        let mut level = || {
+            let mut last = 0.0;
+            for _ in 0..20 {
+                engine.process(48_000.0, 4800, |_| [0.5; 2], |_, [l, _]| last = l);
+            }
+            last
+        };
+        let processed = level();
+        let revision = state(&mut s).revision;
+        let st = ask(&mut s, Request::SetCompare { enabled: true });
+        assert!(st.compare && st.revision > revision);
+        // A constant has no loudness, so the original stays at its own level.
+        assert!(level() > processed);
+        assert!(!ask(&mut s, Request::SetCompare { enabled: false }).compare);
+        assert_eq!(level(), processed);
     }
 
     #[test]

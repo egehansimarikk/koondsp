@@ -53,6 +53,8 @@ pub struct Persistent {
     /// Whether sound is processed. Version 0.1.0 called this `enabled`.
     #[serde(alias = "enabled")]
     pub dsp_enabled: bool,
+    /// Whether devices with an assigned profile switch to it. New in 0.1.2.
+    pub auto_switch: bool,
     /// Sound for all devices without an assigned profile.
     pub general: General,
     /// Devices with an assigned profile, by [`Device::id`](koondsp_ipc::Device::id).
@@ -63,6 +65,7 @@ impl Default for Persistent {
     fn default() -> Self {
         Self {
             dsp_enabled: true,
+            auto_switch: true,
             general: General::default(),
             devices: BTreeMap::new(),
         }
@@ -378,6 +381,7 @@ pub mod tests {
         effects.liveprog.values = BTreeMap::from([("mix".into(), 12.5)]);
         let state = Persistent {
             dsp_enabled: false,
+            auto_switch: false,
             general: General {
                 profile: Some("A".into()),
                 preset: everything,
@@ -406,6 +410,19 @@ pub mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("state.toml"), "enabled = false").unwrap();
         assert!(!Store::open(dir.path().into()).unwrap().1.dsp_enabled);
+    }
+
+    #[test]
+    fn state_of_version_0_1_1_keeps_its_devices_and_switches_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "dsp_enabled = true\n\n[general]\n\n[general.preset]\npreamp_db = -3.0\n\
+                    filters = []\n\n[devices.\"bluez_output.AA\"]\nlabel = \"Buds\"\n\
+                    profile = \"B\"\n";
+        fs::write(dir.path().join("state.toml"), text).unwrap();
+        let state = Store::open(dir.path().into()).unwrap().1;
+        assert!(state.auto_switch);
+        assert_eq!(state.general.preset.preamp_db, -3.0);
+        assert_eq!(state.devices["bluez_output.AA"].profile, "B");
     }
 
     #[test]

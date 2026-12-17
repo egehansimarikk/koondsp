@@ -24,7 +24,7 @@ use std::{
         atomic::{AtomicU32, Ordering::Relaxed},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use koondsp_core::{DEFAULT_SAMPLE_RATE, engine::Engine};
@@ -48,7 +48,7 @@ use pipewire::{
     stream::{Stream, StreamFlags, StreamListener, StreamRc},
 };
 
-use crate::{lock, session::Session};
+use crate::{health::Monitor, lock, session::Session};
 use devices::Devices;
 
 const SINK_NAME: &str = "koondsp";
@@ -99,8 +99,11 @@ fn run_connection(session: &Arc<Mutex<Session>>) -> Result<Infallible, Box<dyn E
         .register();
 
     let devices = Devices::watch(&core)?;
-    let engine = lock(session).connect_engine();
-    let filter = Filter::new(&core, engine)?;
+    let (engine, monitor) = {
+        let mut session = lock(session);
+        (session.connect_engine(), session.monitor())
+    };
+    let filter = Filter::new(&core, engine, monitor)?;
     eprintln!("koondsp-daemon: connected to PipeWire");
     lock(session).set_audio_status(AudioStatus::Running);
 
@@ -131,7 +134,7 @@ struct Filter {
 }
 
 impl Filter {
-    fn new(core: &CoreRc, mut engine: Engine) -> Result<Self, pw::Error> {
+    fn new(core: &CoreRc, mut engine: Engine, monitor: Arc<Monitor>) -> Result<Self, pw::Error> {
         let sink = StreamRc::new(
             core.clone(),
             "Kōon DSP sink",
@@ -192,7 +195,7 @@ impl Filter {
                 let sample_rate = Arc::clone(&sample_rate);
                 move |playback, ()| {
                     let rate = f64::from(sample_rate.load(Relaxed));
-                    process(&mut engine, rate, &sink, playback);
+                    process(&mut engine, rate, &sink, playback, &monitor);
                 }
             })
             .register()?;
@@ -221,13 +224,23 @@ impl Filter {
 
 /// Moves one buffer through the engine. Runs on the real-time thread: no locks, no allocation,
 /// no logging.
-fn process(engine: &mut Engine, sample_rate: f64, sink: &Stream, playback: &Stream) {
+fn process(
+    engine: &mut Engine,
+    sample_rate: f64,
+    sink: &Stream,
+    playback: &Stream,
+    monitor: &Monitor,
+) {
     // If several buffers have piled up, only the newest is on time.
+    let mut dropped = 0;
     let mut input = sink.dequeue_buffer();
     while let Some(newer) = sink.dequeue_buffer() {
         input = Some(newer);
+        dropped += 1;
     }
     let Some(mut output) = playback.dequeue_buffer() else {
+        // What has arrived cannot be played.
+        monitor.record(sample_rate, 0, Duration::ZERO, u32::from(input.is_some()));
         return;
     };
     let Some(target) = output.datas_mut().first_mut() else {
@@ -235,6 +248,9 @@ fn process(engine: &mut Engine, sample_rate: f64, sink: &Stream, playback: &Stre
     };
 
     let mut written = 0;
+    let mut processed = 0;
+    // Reading the clock is not a system call here, and does not block.
+    let start = Instant::now();
     if let Some(input) = &mut input
         && let Some(source) = input.datas_mut().first_mut()
     {
@@ -251,8 +267,10 @@ fn process(engine: &mut Engine, sample_rate: f64, sink: &Stream, playback: &Stre
                 |i, frame| write_frame(&mut to[i * FRAME_BYTES..], frame),
             );
             written = frames * FRAME_BYTES;
+            processed = frames;
         }
     }
+    monitor.record(sample_rate, processed, start.elapsed(), dropped);
 
     let chunk = target.chunk_mut();
     *chunk.offset_mut() = 0;

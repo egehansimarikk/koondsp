@@ -132,7 +132,9 @@ component ProfileRow inherits HorizontalLayout {
         max-width: 280px;
         Label { text: Backend.active-device; font-size: 13px; horizontal-alignment: right; }
         Label {
-            text: Backend.active-device-assigned ? @tr("Always uses this profile") : @tr("Use this profile for this device");
+            text: !Backend.auto-switch ? @tr("Automatic switching is off")
+                : Backend.active-device-assigned ? @tr("Always uses this profile")
+                : @tr("Use this profile for this device");
             color: Theme.scheme.on-surface-variant;
             font-size: Theme.label;
             horizontal-alignment: right;
@@ -819,6 +821,18 @@ component SettingsPage inherits ScrollView {
                             accessible-live-region: polite;
                         }
                     }
+                    if Backend.daemon-has-audio && Backend.health-rate > 0: Label {
+                        text: @tr("{} kHz · buffer of {} frames ({} ms)", Backend.health-rate.to-fixed(1), Backend.health-buffer, Backend.health-buffer-ms.to-fixed(1));
+                        color: Theme.scheme.on-surface-variant;
+                        font-size: Theme.label;
+                    }
+                    if Backend.daemon-has-audio && Backend.health-rate > 0: Label {
+                        text: Backend.health-active
+                            ? @tr("DSP load {} % · dropped or late buffers: {}", Backend.health-load.to-fixed(1), Backend.health-dropouts)
+                            : @tr("Idle · dropped or late buffers: {}", Backend.health-dropouts);
+                        color: Theme.scheme.on-surface-variant;
+                        font-size: Theme.label;
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -835,9 +849,24 @@ component SettingsPage inherits ScrollView {
             VerticalLayout {
                 padding: 20px;
                 spacing: 12px;
-                Label { text: @tr("Output devices"); font-size: Theme.title; font-weight: 600; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    Label { text: @tr("Output devices"); font-size: Theme.title; font-weight: 600; horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Label { text: @tr("Switch automatically"); color: Theme.scheme.on-surface-variant; }
+                    }
+                    Switch {
+                        label: @tr("Switch automatically");
+                        checked: Backend.auto-switch;
+                        enabled: Backend.daemon-connected && Backend.daemon-version == Backend.version;
+                        toggled(on) => { Backend.set-auto-switch(on); }
+                    }
+                }
                 Label {
-                    text: @tr("A device with its own profile switches to it as soon as it is used. All others share one sound.");
+                    text: Backend.auto-switch
+                        ? @tr("A device with its own profile switches to it as soon as it is used. All others share one sound.")
+                        : @tr("All devices share one sound. The profiles chosen here are kept for later.");
                     color: Theme.scheme.on-surface-variant;
                     wrap: word-wrap;
                     overflow: clip;
@@ -1065,10 +1094,33 @@ export component AppWindow inherits Window {
                     peak: Backend.output-level.peak;
                 }
                 Rectangle { width: 4px; }
-                Label {
-                    text: Backend.dsp-enabled ? @tr("DSP on") : @tr("Bypassed");
-                    color: Backend.dsp-enabled ? Theme.scheme.on-surface : Theme.scheme.on-surface-variant;
-                    font-weight: 500;
+                VerticalLayout {
+                    alignment: center;
+                    Chip {
+                        text: @tr("Compare");
+                        selected: Backend.compare;
+                        // An older service that still runs does not know this.
+                        enabled: Backend.daemon-connected && Backend.dsp-enabled && Backend.daemon-version == Backend.version;
+                        clicked => { Backend.set-compare(!Backend.compare); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Label {
+                        text: !Backend.dsp-enabled ? @tr("Bypassed")
+                            : Backend.compare ? @tr("Original")
+                            : @tr("DSP on");
+                        color: Backend.dsp-enabled ? Theme.scheme.on-surface : Theme.scheme.on-surface-variant;
+                        font-weight: 500;
+                        horizontal-alignment: right;
+                    }
+                    // How much the original had to change to be as loud
+                    if Backend.compare && Backend.dsp-enabled: Label {
+                        text: @tr("{} dB", Backend.compare-gain.to-fixed(1));
+                        color: Theme.scheme.on-surface-variant;
+                        font-size: Theme.label;
+                        horizontal-alignment: right;
+                    }
                 }
                 VerticalLayout {
                     alignment: center;

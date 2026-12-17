@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use koondsp_ipc::{ErrorKind, Response, read_message, write_message};
+use koondsp_ipc::{ErrorKind, Request, Response, read_message, write_message};
 
 use crate::{lock, session::Session, store::StoreError};
 
@@ -63,11 +63,29 @@ pub fn serve(listener: &UnixListener, session: &Arc<Mutex<Session>>) {
 }
 
 fn handle_client(stream: UnixStream, session: &Mutex<Session>) -> io::Result<()> {
+    let mut is_comparing = false;
+    let result = converse(stream, session, &mut is_comparing);
+    // Nobody would know why the sound stays unprocessed.
+    if is_comparing {
+        let _ = lock(session).respond(Request::SetCompare { enabled: false });
+    }
+    result
+}
+
+/// Answers requests until the client goes away. `is_comparing` follows what it has asked for.
+fn converse(
+    stream: UnixStream,
+    session: &Mutex<Session>,
+    is_comparing: &mut bool,
+) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     loop {
         match read_message(&mut reader) {
             Ok(Some(request)) => {
+                if let Request::SetCompare { enabled } = request {
+                    *is_comparing = enabled;
+                }
                 let response = lock(session)
                     .respond(request)
                     .unwrap_or_else(|e| error_response(&e));
@@ -151,6 +169,33 @@ mod tests {
             b.request(&Request::Poll).unwrap(),
             Response::Live { .. }
         ));
+    }
+
+    #[test]
+    fn a_comparison_ends_with_the_client_that_asked_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let (store, persistent) = Store::open(dir.path().join("config")).unwrap();
+        let session = Arc::new(Mutex::new(Session::new(store, persistent)));
+        let listener = bind(&socket).unwrap();
+        thread::spawn(move || serve(&listener, &session));
+
+        let compare = |client: &mut Client| match client.request(&Request::GetState).unwrap() {
+            Response::State { state } => state.compare,
+            other => panic!("{other:?}"),
+        };
+        let mut watching = Client::connect(&socket).unwrap();
+        let mut asking = Client::connect(&socket).unwrap();
+        asking
+            .request(&Request::SetCompare { enabled: true })
+            .unwrap();
+        assert!(compare(&mut watching));
+        drop(asking);
+        let start = std::time::Instant::now();
+        while compare(&mut watching) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

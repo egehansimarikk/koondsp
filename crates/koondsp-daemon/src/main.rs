@@ -11,6 +11,7 @@
 //! * With `--attached`, one thread waits for the process that started this one to end.
 
 mod audio;
+mod health;
 mod server;
 mod session;
 mod store;

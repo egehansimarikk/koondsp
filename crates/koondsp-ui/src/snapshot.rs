@@ -6,7 +6,7 @@
 use std::{error::Error, fs::File, path::Path, rc::Rc, time::Duration};
 
 use koondsp_core::{Preset as Sound, factory, graphic::Layout, reverb};
-use koondsp_ipc::{AudioStatus, Device, Impulse, Meters, Script, State};
+use koondsp_ipc::{AudioStatus, Device, Health, Impulse, Meters, Script, State};
 use koondsp_liveprog::{Program, builtin};
 use slint::{
     ComponentHandle, Global, LogicalPosition, Timer,
@@ -189,10 +189,19 @@ fn show_example(app: &App) {
         state: Box::new(example(app)),
         handled: 0,
     });
-    app.handle_daemon_event(Event::Meters(Meters {
+    let meters = Meters {
         input: [0.35, 0.3],
         output: [0.22, 0.19],
-    }));
+        match_gain_db: -4.2,
+    };
+    let health = Health {
+        sample_rate: 48_000,
+        quantum: 1024,
+        load: 0.021,
+        dropouts: 0,
+        is_active: true,
+    };
+    app.handle_daemon_event(Event::Meters(meters, health));
 }
 
 fn example(app: &App) -> State {
@@ -208,6 +217,8 @@ fn example(app: &App) -> State {
         version: env!("CARGO_PKG_VERSION").into(),
         audio: AudioStatus::Running,
         enabled: true,
+        auto_switch: true,
+        compare: false,
         preset: with_effects(app.preset()),
         profile: Some("Studio IEM".into()),
         modified: true,

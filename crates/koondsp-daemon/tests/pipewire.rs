@@ -15,7 +15,7 @@ use std::{
 };
 
 use koondsp_core::{Filter, FilterKind, Preset};
-use koondsp_ipc::{AudioStatus, Client, Meters, Request, Response, State};
+use koondsp_ipc::{AudioStatus, Client, Health, Meters, Request, Response, State};
 use tempfile::TempDir;
 
 const TONE_HZ: f64 = 1000.0;
@@ -157,6 +157,13 @@ impl Session {
         poll();
         thread::sleep(Duration::from_millis(150));
         poll()
+    }
+
+    fn health(&self) -> Health {
+        match self.try_request(&Request::Poll) {
+            Some(Response::Live { health, .. }) => health,
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     fn set_default(&self, sink: &str) {
@@ -464,6 +471,19 @@ fn profiles_follow_the_output() {
     assert_level(session.meters().output[0], TONE_LEVEL / 4.0);
     assert!(session.links().contains("koondsp.playback"));
 
+    // Without automatic switching, the general sound plays on every device.
+    session.request(&Request::SetAutoSwitch { enabled: false });
+    assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+    session.set_default("hw1");
+    session.wait_for("hw1", |s| s.active_device().as_deref() == Some("hw1"));
+    session.set_default("hw2");
+    session.wait_for("hw2", |s| s.active_device().as_deref() == Some("hw2"));
+    assert_eq!(session.state().profile.as_deref(), Some("General"));
+    assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+    session.request(&Request::SetAutoSwitch { enabled: true });
+    assert_eq!(session.state().profile.as_deref(), Some("Second"));
+    assert_level(session.meters().output[0], TONE_LEVEL / 4.0);
+
     // The device disappears, like headphones that are switched off.
     session.run("pw-cli", &["destroy", "hw2"]).unwrap();
     session.wait_for("hw1", |s| s.active_device().as_deref() == Some("hw1"));
@@ -473,6 +493,48 @@ fn profiles_follow_the_output() {
     assert!(!absent.connected && absent.label == "Card hw2");
     session.wait_for("sound", |s| s.meters().output[0] > 0.1);
     assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+}
+
+#[test]
+#[ignore = "needs PipeWire and WirePlumber"]
+fn health_is_reported_and_comparisons_are_matched_in_level() {
+    let session = Session::start();
+    session.request(&Request::SetPreset {
+        preset: preamp(-6.0206),
+    });
+    let player = session.play_tone();
+    session.wait_for("sound", |s| s.meters().output[0] > 0.1);
+    session.set_graph("clock.force-quantum", 512);
+    thread::sleep(Duration::from_secs(1));
+    let health = session.health();
+    assert_eq!((health.sample_rate, health.quantum), (48_000, 512));
+    assert!(health.is_active);
+    assert!(health.load > 0.0 && health.load < 1.0, "{}", health.load);
+    println!("{health:?}");
+
+    let meters = session.meters();
+    assert!(
+        (meters.match_gain_db + 6.02).abs() < 0.2,
+        "{}",
+        meters.match_gain_db
+    );
+    let mut client = session.client().unwrap();
+    let recording = session.record("hw1", 48_000, || {
+        for enabled in [true, false, true, false, true] {
+            client.request(&Request::SetCompare { enabled }).unwrap();
+            thread::sleep(Duration::from_millis(200));
+        }
+        // The level of the original, while comparing
+        assert_level(session.meters().output[0], TONE_LEVEL / 2.0);
+    });
+    let worst = discontinuity(&recording, 48_000.0);
+    assert!(worst < 2e-3, "jump of {worst}");
+    drop(client);
+    session.wait_for("end of comparison", |s| !s.state().compare);
+
+    drop(player);
+    session.wait_for("silence", |s| !s.health().is_active);
+    assert_eq!(session.health().load, 0.0);
 }
 
 #[test]

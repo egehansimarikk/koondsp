@@ -81,6 +81,7 @@ fn processing_never_allocates_or_frees() {
         let instance = Arc::new(instance);
         controls.set_script(Some((Arc::clone(&instance), defaults)));
         controls.set(&preset, step != 1);
+        controls.set_compare(step % 2 == 0);
         let before = CALLS.get();
         for _ in 0..20 {
             engine.process(*rate, 1024, |i| [(i as f32).sin(); 2], |_, [l, _]| sum += l);

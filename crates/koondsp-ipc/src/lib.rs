@@ -30,6 +30,16 @@ pub enum Request {
     SetEnabled {
         enabled: bool,
     },
+    /// Whether a change of the output loads the profile assigned to it. While off, all devices
+    /// share one sound, and the assignments are kept.
+    SetAutoSwitch {
+        enabled: bool,
+    },
+    /// Plays the original at the loudness of the processed sound, to compare the two. Ends when
+    /// the client that asked for it disconnects.
+    SetCompare {
+        enabled: bool,
+    },
     /// Changes the sound without saving it to a profile.
     SetPreset {
         preset: Preset,
@@ -85,6 +95,8 @@ pub enum Response {
         /// Changes whenever [`State`] does.
         revision: u64,
         meters: Meters,
+        #[serde(default)]
+        health: Health,
     },
     State {
         state: Box<State>,
@@ -114,6 +126,24 @@ pub enum ErrorKind {
 pub struct Meters {
     pub input: [f32; 2],
     pub output: [f32; 2],
+    /// Gain in dB that makes the original as loud as the processed sound.
+    #[serde(default)]
+    pub match_gain_db: f32,
+}
+
+/// How the engine is doing. All zero until it has processed something.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Health {
+    pub sample_rate: u32,
+    /// Frames that PipeWire hands over at a time, its quantum.
+    pub quantum: u32,
+    /// Share of each cycle that the engine needs, where 1.0 is all of it.
+    pub load: f32,
+    /// Buffers that were dropped or not ready in time since the service started.
+    pub dropouts: u32,
+    /// Whether sound is playing right now.
+    pub is_active: bool,
 }
 
 /// Whether the daemon is connected to PipeWire.
@@ -132,6 +162,12 @@ pub struct State {
     pub version: String,
     pub audio: AudioStatus,
     pub enabled: bool,
+    /// See [`Request::SetAutoSwitch`]. Services older than 0.1.2 always switch.
+    #[serde(default = "switches_by_itself")]
+    pub auto_switch: bool,
+    /// See [`Request::SetCompare`].
+    #[serde(default)]
+    pub compare: bool,
     pub preset: Preset,
     /// Profile the preset came from.
     pub profile: Option<String>,
@@ -153,6 +189,10 @@ pub struct State {
     /// The one the preset refers to.
     #[serde(default)]
     pub script: Option<Script>,
+}
+
+const fn switches_by_itself() -> bool {
+    true
 }
 
 /// What is known about the script in use.

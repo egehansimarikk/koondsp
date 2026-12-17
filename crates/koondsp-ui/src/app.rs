@@ -29,7 +29,7 @@ use koondsp_core::{
     },
     reverb, tube,
 };
-use koondsp_ipc::{AudioStatus, ErrorKind, Request, ScriptMetadata, State};
+use koondsp_ipc::{AudioStatus, ErrorKind, Health, Request, ScriptMetadata, State};
 use koondsp_liveprog::{self as liveprog, builtin};
 use slint::{
     CloseRequestResponse, ComponentHandle, Global, Model as _, ModelRc, SharedString, VecModel,
@@ -599,6 +599,11 @@ impl App {
 
     fn set_visible(&self, is_visible: bool) {
         self.model.borrow_mut().is_visible = is_visible;
+        // With the window gone, nothing would tell why the sound is unprocessed.
+        let is_comparing = self.model.borrow().daemon.compare;
+        if !is_visible && is_comparing {
+            self.send(Request::SetCompare { enabled: false });
+        }
         if let Some(link) = &self.link {
             link.set_hidden(!is_visible);
         }
@@ -652,6 +657,8 @@ impl App {
     fn connect_equalizer(self: &Rc<Self>, backend: &Backend<'_>) {
         let app = Rc::clone(self);
         backend.on_set_dsp_enabled(move |enabled| app.set_enabled(enabled));
+        let app = Rc::clone(self);
+        backend.on_set_compare(move |enabled| app.send(Request::SetCompare { enabled }));
         let app = Rc::clone(self);
         backend.on_select_band(move |i| {
             {
@@ -1019,6 +1026,8 @@ impl App {
                 app.send(request);
             }
         });
+        let app = Rc::clone(self);
+        backend.on_set_auto_switch(move |enabled| app.send(Request::SetAutoSwitch { enabled }));
         let app = Rc::clone(self);
         backend.on_assign_profile(move |device, profile| {
             let request = {
@@ -1479,10 +1488,12 @@ impl App {
                 let is_current = self.link.as_ref().is_none_or(|l| l.is_current(handled));
                 self.show_state(&backend, *state, is_current);
             }
-            Event::Meters(meters) => {
+            Event::Meters(meters, health) => {
                 let mut m = self.model.borrow_mut();
                 backend.set_input_level(m.input_meter.update(meters.input));
                 backend.set_output_level(m.output_meter.update(meters.output));
+                backend.set_compare_gain(meters.match_gain_db);
+                show_health(&backend, health);
             }
             Event::Refused { kind, message } => {
                 let notice = match kind {
@@ -1499,6 +1510,7 @@ impl App {
                 backend.set_daemon_connected(false);
                 backend.set_daemon_has_audio(false);
                 backend.set_dialog(Dialog::None);
+                show_health(&backend, Health::default());
                 self.show_state(&backend, State::default(), false);
             }
         }
@@ -1516,6 +1528,9 @@ impl App {
         backend.set_daemon_connected(is_connected);
         backend.set_daemon_has_audio(state.audio == AudioStatus::Running);
         backend.set_daemon_version(state.version.as_str().into());
+        backend.set_compare(state.compare);
+        // Before the first state, the switch shows what the service will do by default.
+        backend.set_auto_switch(state.auto_switch || !is_connected);
         let is_child = self.engine_is_child.borrow();
         backend.set_engine_is_child(is_child.as_ref().is_some_and(|c| c.load(Relaxed)));
 
@@ -1968,6 +1983,21 @@ fn ticks(ticks: Vec<(f64, String, bool)>) -> ModelRc<Tick> {
     ModelRc::from(ticks.as_slice())
 }
 
+fn show_health(backend: &Backend<'_>, health: Health) {
+    let rate = health.sample_rate as f32;
+    let buffer_ms = if rate > 0.0 {
+        health.quantum as f32 * 1000.0 / rate
+    } else {
+        0.0
+    };
+    backend.set_health_rate(rate / 1000.0);
+    backend.set_health_buffer(i32::try_from(health.quantum).unwrap_or(i32::MAX));
+    backend.set_health_buffer_ms(buffer_ms);
+    backend.set_health_load(health.load * 100.0);
+    backend.set_health_dropouts(i32::try_from(health.dropouts).unwrap_or(i32::MAX));
+    backend.set_health_active(health.is_active);
+}
+
 /// Changes rows in place, which keeps the elements alive while something is being dragged.
 fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
     if rows.len() != model.row_count() {
@@ -2326,9 +2356,11 @@ mod tests {
             };
             let state = State {
                 revision: 1,
-                version: "9".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
                 audio: AudioStatus::Running,
                 enabled: true,
+                auto_switch: true,
+                compare: false,
                 preset: preset(-4.0),
                 profile: Some("B".into()),
                 modified: false,
@@ -2371,6 +2403,54 @@ mod tests {
             filters: vec![Filter::new(FilterKind::Peaking, 500.0, gain, 1.0)],
             ..Preset::default()
         }
+    }
+
+    #[test]
+    fn comparing_and_automatic_switching_are_requested_and_shown() {
+        let mut t = Connected::new();
+        let backend = t.backend();
+        assert!(backend.get_auto_switch() && !backend.get_compare());
+        backend.invoke_set_compare(true);
+        assert_eq!(t.request(), Request::SetCompare { enabled: true });
+        backend.invoke_set_auto_switch(false);
+        assert_eq!(t.request(), Request::SetAutoSwitch { enabled: false });
+
+        t.state.compare = true;
+        t.state.auto_switch = false;
+        t.report(2);
+        let backend = t.backend();
+        assert!(backend.get_compare() && !backend.get_auto_switch());
+
+        // A hidden window must not leave the sound unprocessed.
+        t.app.set_visible(false);
+        assert_eq!(t.request(), Request::SetCompare { enabled: false });
+    }
+
+    #[test]
+    fn the_health_of_the_engine_is_shown() {
+        let t = Connected::new();
+        let health = |sample_rate, is_active| Health {
+            sample_rate,
+            quantum: 1024,
+            load: 0.125,
+            dropouts: 3,
+            is_active,
+        };
+        let report = |health| {
+            let event = Event::Meters(koondsp_ipc::Meters::default(), health);
+            t.app.handle_daemon_event(event);
+        };
+        report(health(48_000, true));
+        let backend = t.backend();
+        assert_eq!(backend.get_health_rate(), 48.0);
+        assert_eq!(backend.get_health_buffer(), 1024);
+        assert!((backend.get_health_buffer_ms() - 21.33).abs() < 0.01);
+        assert_eq!(backend.get_health_load(), 12.5);
+        assert_eq!(backend.get_health_dropouts(), 3);
+        assert!(backend.get_health_active());
+        // Nothing processed yet
+        report(health(0, false));
+        assert_eq!(t.backend().get_health_buffer_ms(), 0.0);
     }
 
     #[test]
