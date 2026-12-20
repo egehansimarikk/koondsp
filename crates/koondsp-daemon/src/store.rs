@@ -59,6 +59,10 @@ pub struct Persistent {
     pub general: General,
     /// Devices with an assigned profile, by [`Device::id`](koondsp_ipc::Device::id).
     pub devices: BTreeMap<String, Assignment>,
+    /// Outputs for which the user has turned the calibration of the speakers on or off, by
+    /// [`Device::id`](koondsp_ipc::Device::id). All others decide by themselves. New in 0.1.2.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub calibration: BTreeMap<String, bool>,
 }
 
 impl Default for Persistent {
@@ -68,6 +72,7 @@ impl Default for Persistent {
             auto_switch: true,
             general: General::default(),
             devices: BTreeMap::new(),
+            calibration: BTreeMap::new(),
         }
     }
 }
@@ -379,6 +384,8 @@ pub mod tests {
         effects.ddc.sections_44100 = vec![[1.0, 0.0, 0.0, -1.0 / 3.0, 0.0]; 3];
         effects.liveprog.script = Some("builtin/hadamVerb".into());
         effects.liveprog.values = BTreeMap::from([("mix".into(), 12.5)]);
+        effects.studio.mode = "Music".into();
+        effects.studio.surround = Some(0.35);
         let state = Persistent {
             dsp_enabled: false,
             auto_switch: false,
@@ -394,6 +401,7 @@ pub mod tests {
                     unsaved: Some(preset()),
                 },
             )]),
+            calibration: BTreeMap::from([("card#speaker".into(), false)]),
         };
         store.write_state(&state).unwrap();
         assert_eq!(Store::open(dir.path().into()).unwrap().1, state);

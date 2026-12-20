@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Page of the sound modes and of the calibration of the built-in speakers.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Backend } from "backend.slint";
+import { Card, Chip, Label, SliderRow, Switch } from "widgets.slint";
+
+component AmountRow inherits SliderRow {
+    label-width: 108px;
+    unit: "%";
+    minimum: 0;
+    maximum: 100;
+    step: 1;
+    decimals: 0;
+}
+
+// Says something about its neighbour and cannot be clicked.
+component Badge inherits Rectangle {
+    in property <string> text;
+
+    height: 22px;
+    border-radius: 11px;
+    background: Theme.scheme.secondary-container;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Label {
+            text: root.text;
+            color: Theme.scheme.on-secondary-container;
+            font-size: Theme.label;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component StudioPage inherits ScrollView {
+    // Modes in one row
+    property <int> columns: 6;
+    // An older service that still runs does not know any of this.
+    property <bool> supported: !Backend.daemon-connected || Backend.daemon-version == Backend.version;
+
+    VerticalLayout {
+        alignment: start;
+        spacing: 16px;
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Label { text: @tr("Studio Modes"); font-size: Theme.title; font-weight: 600; }
+                Label {
+                    text: Backend.studio-headphones
+                        ? @tr("An equalizer curve and four effects for each use, tuned for headphones.")
+                        : @tr("An equalizer curve and four effects for each use, tuned for speakers.");
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: Theme.label;
+                }
+                Rectangle { height: 2px; }
+                for row in ceil(Backend.studio-modes.length / root.columns): HorizontalLayout {
+                    spacing: 8px;
+                    for column in root.columns: Rectangle {
+                        property <int> index: row * root.columns + column;
+                        height: 36px;
+                        // Equal shares, whatever the name
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        if self.index < Backend.studio-modes.length: Chip {
+                            width: parent.width;
+                            height: parent.height;
+                            text: Backend.studio-modes[parent.index];
+                            selected: Backend.studio-mode == parent.index;
+                            enabled: root.supported;
+                            clicked => { Backend.select-studio-mode(parent.index); }
+                        }
+                    }
+                }
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+                AmountRow {
+                    label: @tr("Surround");
+                    value: Backend.studio-surround;
+                    enabled: root.supported;
+                    edited(v) => { Backend.set-studio-surround(v); }
+                }
+                AmountRow {
+                    label: @tr("Crystalizer");
+                    value: Backend.studio-crystalizer;
+                    enabled: root.supported;
+                    edited(v) => { Backend.set-studio-crystalizer(v); }
+                }
+                AmountRow {
+                    label: @tr("Bass");
+                    value: Backend.studio-bass;
+                    enabled: root.supported;
+                    edited(v) => { Backend.set-studio-bass(v); }
+                }
+                AmountRow {
+                    label: @tr("Smart Volume");
+                    value: Backend.studio-smart-volume;
+                    enabled: root.supported;
+                    edited(v) => { Backend.set-studio-smart-volume(v); }
+                }
+                Label {
+                    text: @tr("Choosing the mode again brings back its own values.");
+                    color: Theme.scheme.on-surface-variant;
+                    font-size: Theme.label;
+                }
+            }
+        }
+        // Only on the laptop whose speakers it was made for
+        if Backend.calibration-available: Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Label { text: @tr("Speaker FIR Calibration"); font-size: Theme.title; font-weight: 600; }
+                        Badge { text: @tr("T7 V26.2 Tuning Detected"); }
+                    }
+                    Label {
+                        text: Backend.calibration-suitable && Backend.calibration-enabled
+                            ? @tr("Corrects the built-in speakers. It turns itself off for headphones and other outputs.")
+                            : Backend.calibration-suitable ? @tr("You have turned it off for the built-in speakers.")
+                            : Backend.calibration-enabled
+                            ? @tr("You have turned it on, but this output does not seem to be the built-in speakers.")
+                            : @tr("Off, because the sound does not go to the built-in speakers.");
+                        color: Backend.calibration-enabled && !Backend.calibration-suitable
+                            ? Theme.scheme.error : Theme.scheme.on-surface-variant;
+                        font-size: Theme.label;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        label: @tr("Speaker FIR Calibration");
+                        checked: Backend.calibration-enabled;
+                        toggled(on) => { Backend.set-calibration(on); }
+                    }
+                }
+            }
+        }
+    }
+}

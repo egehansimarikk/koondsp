@@ -542,8 +542,8 @@ msgstr "{} sayfasını aç"
 msgid "Limiter"
 msgstr "Sınırlayıcı"
 
-msgid "-0.1 dBFS, always on"
-msgstr "-0,1 dBFS, hep açık"
+msgid "-0.5 dBFS, always on"
+msgstr "-0,5 dBFS, hep açık"
 
 msgid "Drive {} %"
 msgstr "Doygunluk %{}"
@@ -845,3 +845,51 @@ msgstr "Sürüm sayfası"
 
 msgid "Restart Kōon DSP"
 msgstr "Kōon DSP'yi yeniden başlat"
+
+msgid "Studio Modes"
+msgstr "Stüdyo Modları"
+
+msgid "An equalizer curve and four effects for each use, tuned for headphones."
+msgstr "Her kullanım için bir ekolayzer eğrisi ve dört efekt; kulaklığa göre ayarlı."
+
+msgid "An equalizer curve and four effects for each use, tuned for speakers."
+msgstr "Her kullanım için bir ekolayzer eğrisi ve dört efekt; hoparlöre göre ayarlı."
+
+msgid "Surround"
+msgstr "Surround"
+
+msgid "Crystalizer"
+msgstr "Kristalleştirici"
+
+msgid "Bass"
+msgstr "Bas"
+
+msgid "Smart Volume"
+msgstr "Akıllı Ses"
+
+msgid "Choosing the mode again brings back its own values."
+msgstr "Modu yeniden seçmek kendi değerlerini geri getirir."
+
+msgid "Speaker FIR Calibration"
+msgstr "Hoparlör FIR Kalibrasyonu"
+
+msgid "T7 V26.2 Tuning Detected"
+msgstr "T7 V26.2 Ayarı Algılandı"
+
+msgid "Corrects the built-in speakers. It turns itself off for headphones and other outputs."
+msgstr "Dahili hoparlörleri düzeltir. Kulaklıkta ve diğer çıkışlarda kendiliğinden kapanır."
+
+msgid "You have turned it off for the built-in speakers."
+msgstr "Dahili hoparlörler için kapattınız."
+
+msgid "You have turned it on, but this output does not seem to be the built-in speakers."
+msgstr "Siz açtınız, ancak bu çıkış dahili hoparlörler gibi görünmüyor."
+
+msgid "Off, because the sound does not go to the built-in speakers."
+msgstr "Kapalı, çünkü ses dahili hoparlörlere gitmiyor."
+
+msgid "Built-in speakers"
+msgstr "Dahili hoparlörler"
+
+msgid "Other output"
+msgstr "Başka çıkış"

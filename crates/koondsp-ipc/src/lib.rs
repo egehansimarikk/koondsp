@@ -13,6 +13,7 @@ use std::{
 };
 
 use koondsp_core::Preset;
+pub use koondsp_core::studio::OutputKind;
 pub use koondsp_liveprog::{Error as ScriptError, Metadata as ScriptMetadata};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -38,6 +39,12 @@ pub enum Request {
     /// Plays the original at the loudness of the processed sound, to compare the two. Ends when
     /// the client that asked for it disconnects.
     SetCompare {
+        enabled: bool,
+    },
+    /// Turns the calibration of the built-in speakers on or off for the output in use. This is
+    /// remembered for that output only. All others go on deciding by themselves. Has no effect on
+    /// hardware without a calibration; see [`State::calibration`].
+    SetCalibration {
         enabled: bool,
     },
     /// Changes the sound without saving it to a profile.
@@ -189,6 +196,22 @@ pub struct State {
     /// The one the preset refers to.
     #[serde(default)]
     pub script: Option<Script>,
+    /// What the output in use is. Decides which values of a sound mode apply.
+    #[serde(default)]
+    pub output_kind: OutputKind,
+    /// Missing on hardware without a calibration, without an output, and from services older than
+    /// 0.1.2.
+    #[serde(default)]
+    pub calibration: Option<Calibration>,
+}
+
+/// Correction of the built-in speakers, for the output in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Calibration {
+    pub enabled: bool,
+    /// Whether the output is the speakers it was made for, and not another one of this computer. If the user has not
+    /// decided otherwise, it is on exactly then.
+    pub is_suitable: bool,
 }
 
 const fn switches_by_itself() -> bool {

@@ -10,6 +10,7 @@ import { GraphicPage } from "graphic.slint";
 import { BassPage, ConvolverPage, ReverbPage, StagePage } from "effects.slint";
 import { LiveprogPage } from "liveprog.slint";
 import { OverviewPage } from "overview.slint";
+import { StudioPage } from "studio.slint";
 
 export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts, UpdateProblem, UpdateStatus }
 
@@ -984,7 +985,7 @@ component Snackbar inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    // Overview, parametric, graphic, bass, stage, reverb, convolver, Liveprog, settings
+    // Overview, parametric, graphic, bass, stage, reverb, convolver, Liveprog, sound modes, settings
     in-out property <int> page;
     // Whether the parametric page shows AutoEQ instead of the filters
     in-out property <bool> show-autoeq;
@@ -1032,6 +1033,7 @@ export component AppWindow inherits Window {
                     { text: @tr("Reverb"), icon: @image-url("icons/reverb.svg") },
                     { text: @tr("Convolver"), icon: @image-url("icons/convolver.svg") },
                     { text: "Liveprog", icon: @image-url("icons/liveprog.svg") },
+                    { text: @tr("Studio Modes"), icon: @image-url("icons/studio.svg") },
                     { text: @tr("Settings"), icon: @image-url("icons/settings.svg") },
                 ]: NavItem {
                     text: item.text;
@@ -1060,6 +1062,7 @@ export component AppWindow inherits Window {
                             : root.page == 5 ? @tr("Reverb")
                             : root.page == 6 ? @tr("Convolver")
                             : root.page == 7 ? "Liveprog"
+                            : root.page == 8 ? @tr("Studio Modes")
                             : @tr("Settings");
                         font-size: Theme.headline;
                         font-weight: 600;
@@ -1133,7 +1136,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if root.page != 8: ProfileBar { }
+            if root.page != 9: ProfileBar { }
             if root.page == 0: OverviewPage {
                 vertical-stretch: 1;
                 open(page) => { root.page = page; }
@@ -1153,7 +1156,8 @@ export component AppWindow inherits Window {
             if root.page == 5: ReverbPage { vertical-stretch: 1; }
             if root.page == 6: ConvolverPage { vertical-stretch: 1; }
             if root.page == 7: LiveprogPage { vertical-stretch: 1; }
-            if root.page == 8: SettingsPage { vertical-stretch: 1; }
+            if root.page == 8: StudioPage { vertical-stretch: 1; }
+            if root.page == 9: SettingsPage { vertical-stretch: 1; }
         }
     }
     Snackbar { available-width: root.width - 48px; y: parent.height - self.height - 24px; }

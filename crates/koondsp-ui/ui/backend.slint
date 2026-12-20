@@ -289,6 +289,32 @@ export global Backend {
     callback set-crossfeed-freq(freq: float);
     callback set-crossfeed-feed(feed: float);
 
+    // Sound modes
+    in property <[string]> studio-modes;
+    // Index into `studio-modes`, or -1
+    in property <int> studio-mode;
+    in property <string> studio-mode-name;
+    // Whether the values for headphones apply, not those for speakers
+    in property <bool> studio-headphones;
+    // All in percent
+    in property <float> studio-surround;
+    in property <float> studio-crystalizer;
+    in property <float> studio-bass;
+    in property <float> studio-smart-volume;
+    callback select-studio-mode(index: int);
+    callback set-studio-surround(amount: float);
+    callback set-studio-crystalizer(amount: float);
+    callback set-studio-bass(amount: float);
+    callback set-studio-smart-volume(amount: float);
+
+    // Calibration of the built-in speakers
+    // Whether this computer has the speakers it was made for
+    in property <bool> calibration-available;
+    in property <bool> calibration-enabled;
+    // Whether the output in use is what it was made for
+    in property <bool> calibration-suitable;
+    callback set-calibration(enabled: bool);
+
     // Profiles
     // The user's own profiles, followed by the factory presets
     in property <[string]> profiles;

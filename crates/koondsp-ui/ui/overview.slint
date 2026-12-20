@@ -18,7 +18,7 @@ component Module inherits Rectangle {
     callback toggled(checked: bool);
     callback opened;
 
-    height: 64px;
+    height: 56px;
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
@@ -200,9 +200,29 @@ export component OverviewPage inherits VerticalLayout {
                 toggled(on) => { Backend.set-compressor-enabled(on); }
                 opened => { root.open(3); }
             }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Module {
+                title: @tr("Studio Modes");
+                status: Backend.studio-mode-name;
+                icon: @image-url("icons/studio.svg");
+                // The first one is without effects.
+                checked: Backend.studio-mode > 0;
+                has-switch: false;
+                opened => { root.open(8); }
+            }
+            if Backend.calibration-available: Module {
+                title: @tr("Speaker FIR Calibration");
+                status: Backend.calibration-suitable ? @tr("Built-in speakers") : @tr("Other output");
+                icon: @image-url("icons/speaker.svg");
+                checked: Backend.calibration-enabled;
+                toggled(on) => { Backend.set-calibration(on); }
+                opened => { root.open(8); }
+            }
             Module {
                 title: @tr("Limiter");
-                status: @tr("-0.1 dBFS, always on");
+                status: @tr("-0.5 dBFS, always on");
                 icon: @image-url("icons/limiter.svg");
                 checked: Backend.dsp-enabled;
                 has-switch: false;

@@ -27,8 +27,15 @@
 - **Twelve factory presets** to start from, such as bass boost, vocal clarity, FPS gaming, natural
   speaker stage and a night mode. One click switches to them, and you can save changes as a profile
   of your own.
+- **Studio Modes** for music, movies and games: a ten-band curve with surround, crystalizer, bass
+  and smart volume, tuned separately for speakers and headphones. Four sliders adjust the mode you
+  have chosen.
+- **Laptop Speaker Tuning** for the Tulpar T7 V26.2 (Realtek ALC255, subsystem `1558:2566`): a
+  linear-phase filter corrects the built-in speakers. It turns itself off for headphones, Bluetooth
+  and every other output, and a switch overrides that for each of them. Other computers do not show
+  it.
 - **Changes without clicks**, also while you drag a filter during playback.
-- **Limiter** that catches peaks above -0.1 dBFS. It looks 1.5 ms ahead, which is the only delay added.
+- **Limiter** that catches peaks above -0.5 dBFS. It looks 1.5 ms ahead, which is the only delay added.
 - **Input and output meters**, and a bypass switch for comparing.
 - **AutoEQ generator.** Fits 5 to 12 filters that bring a measured frequency response to a target,
   within your limits for boost and Q. It takes about a tenth of a second.

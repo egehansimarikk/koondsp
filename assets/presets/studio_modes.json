@@ -1,0 +1,3803 @@
+{
+ "sound_modes": [
+  {
+   "name": "EffectsOff",
+   "short": "Effects Off",
+   "short_tr": "Efektler Kapalı",
+   "id": "00000000-0000-1000-8000-000000000001",
+   "order": 40,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": false,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "Flat",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": false,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "Flat",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "Gaming",
+   "short": "Gaming",
+   "short_tr": "Oyun",
+   "id": "00000000-0000-1000-8000-000000000002",
+   "order": 50,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.8
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 10,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Gaming",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        3
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        3
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        3
+       ],
+       [
+        16000,
+        2
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.8
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 10,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Gaming",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        3
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        3
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        3
+       ],
+       [
+        16000,
+        2
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "Music",
+   "short": "Music",
+   "short_tr": "Müzik",
+   "id": "00000000-0000-1000-8000-000000000003",
+   "order": 60,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.8
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 40,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.6,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Music",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        -1
+       ],
+       [
+        8000,
+        3
+       ],
+       [
+        16000,
+        -5
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.8
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 40,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.6,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Music",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        -1
+       ],
+       [
+        8000,
+        3
+       ],
+       [
+        16000,
+        -5
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "Movie",
+   "short": "Movies",
+   "short_tr": "Film",
+   "id": "00000000-0000-1000-8000-000000000004",
+   "order": 70,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.8
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.55
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 20,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": true,
+      "level": 0.3
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Movie",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        2
+       ],
+       [
+        1000,
+        3
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        1
+       ],
+       [
+        16000,
+        1
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.8
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.55
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 20,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.3
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Movie",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        2
+       ],
+       [
+        1000,
+        3
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        1
+       ],
+       [
+        16000,
+        1
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "FPS",
+   "short": "FPS",
+   "id": "00000000-0000-1000-8000-00000000001E",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.25
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "FPS",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        2
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        -2
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        2
+       ],
+       [
+        2000,
+        2
+       ],
+       [
+        4000,
+        -5
+       ],
+       [
+        8000,
+        2
+       ],
+       [
+        16000,
+        1
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.55
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.4
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "FPS",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        3
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        3
+       ],
+       [
+        2000,
+        3
+       ],
+       [
+        4000,
+        -3
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "CounterStrikeGlobalOffensive",
+   "short": "Counter-Strike",
+   "id": "00000000-0000-1000-8000-000000000016",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.2
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.3,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "CounterStrikeGlobalOffensive",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        -5
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        -3
+       ],
+       [
+        250,
+        -3
+       ],
+       [
+        500,
+        -2
+       ],
+       [
+        1000,
+        -2
+       ],
+       [
+        2000,
+        2
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        3
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.2
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.3,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "CounterStrikeGlobalOffensive",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "ScoutMode",
+   "short": "Scout Mode",
+   "short_tr": "Keşif Modu",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": false,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Scout",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        2
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        3
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        -2
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        3
+       ],
+       [
+        4000,
+        4
+       ],
+       [
+        8000,
+        3
+       ],
+       [
+        16000,
+        2
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": false,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Scout",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        2
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        3
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        -2
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        3
+       ],
+       [
+        4000,
+        4
+       ],
+       [
+        8000,
+        3
+       ],
+       [
+        16000,
+        2
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "CallofDutySeries",
+   "short": "Call of Duty",
+   "id": "00000000-0000-1000-8000-000000000015",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.3
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "CallofDutySeries",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        4
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        -1
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        2
+       ],
+       [
+        1000,
+        2
+       ],
+       [
+        2000,
+        2
+       ],
+       [
+        4000,
+        -4
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        2
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.5
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.2,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "CallofDutySeries",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        2
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        2
+       ],
+       [
+        2000,
+        3
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PUBG",
+   "short": "PUBG",
+   "id": "00000000-0000-1000-8000-000000000024",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.45
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "PUBG",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        3
+       ],
+       [
+        125,
+        -4
+       ],
+       [
+        250,
+        -4
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        2
+       ],
+       [
+        2000,
+        2
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        2
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.45
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "PUBG",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "Overwatch2",
+   "short": "Overwatch 2",
+   "id": "00000000-0000-1000-8000-000000000023",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.2
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Overwatch2",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        2
+       ],
+       [
+        62,
+        2.5
+       ],
+       [
+        125,
+        1.5
+       ],
+       [
+        250,
+        -1.5
+       ],
+       [
+        500,
+        1.5
+       ],
+       [
+        1000,
+        2
+       ],
+       [
+        2000,
+        2
+       ],
+       [
+        4000,
+        -3.5
+       ],
+       [
+        8000,
+        1.5
+       ],
+       [
+        16000,
+        2
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.2
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "Overwatch2",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "Dota2",
+   "short": "DOTA 2",
+   "id": "00000000-0000-1000-8000-00000000001A",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": false,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": true,
+      "level": 0.3
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "Dota2",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        -5
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        -3
+       ],
+       [
+        250,
+        -4
+       ],
+       [
+        500,
+        -5
+       ],
+       [
+        1000,
+        -1
+       ],
+       [
+        2000,
+        -3
+       ],
+       [
+        4000,
+        -2
+       ],
+       [
+        8000,
+        -3
+       ],
+       [
+        16000,
+        -1
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": false,
+      "level": 0.67
+     },
+     "crystalizer": {
+      "enable": false,
+      "level": 0.5
+     },
+     "bass": {
+      "enable": false,
+      "level_pct": 50,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": false,
+      "level": 0.74,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": true,
+      "level": 0.3
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "Dota2",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "ArenaOfValor",
+   "short": "Arena of Valor",
+   "id": "00000000-0000-1000-8000-000000000013",
+   "order": 200,
+   "outputs": {
+    "headphone": {
+     "surround": {
+      "enable": true,
+      "level": 0.5
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 30,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.3,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": true,
+      "preset": "ArenaOfValor",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        2
+       ],
+       [
+        62,
+        2
+       ],
+       [
+        125,
+        2
+       ],
+       [
+        250,
+        -2
+       ],
+       [
+        500,
+        -2
+       ],
+       [
+        1000,
+        2
+       ],
+       [
+        2000,
+        2
+       ],
+       [
+        4000,
+        -3
+       ],
+       [
+        8000,
+        2
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    },
+    "speaker": {
+     "surround": {
+      "enable": true,
+      "level": 0.5
+     },
+     "crystalizer": {
+      "enable": true,
+      "level": 0.3
+     },
+     "bass": {
+      "enable": true,
+      "level_pct": 30,
+      "crossover_hz": 80,
+      "subwoofer_gain": false
+     },
+     "smart_volume": {
+      "enable": true,
+      "level": 0.3,
+      "mode": 0
+     },
+     "dialog_plus": {
+      "enable": false,
+      "level": 0.5
+     },
+     "graphic_eq": {
+      "enable": false,
+      "preset": "ArenaOfValor",
+      "preamp_db": 0.0,
+      "bands": [
+       [
+        31,
+        0
+       ],
+       [
+        62,
+        0
+       ],
+       [
+        125,
+        0
+       ],
+       [
+        250,
+        0
+       ],
+       [
+        500,
+        0
+       ],
+       [
+        1000,
+        0
+       ],
+       [
+        2000,
+        0
+       ],
+       [
+        4000,
+        0
+       ],
+       [
+        8000,
+        0
+       ],
+       [
+        16000,
+        0
+       ]
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "scout_mode": {
+  "raw": {
+   "0": false,
+   "1": true,
+   "2": 0.9,
+   "3": 0.0,
+   "4": true,
+   "5": 0.0,
+   "10": 2.0,
+   "11": 3.0,
+   "12": 3.0,
+   "13": -2.0,
+   "14": -2.0,
+   "15": 0.0,
+   "16": 3.0,
+   "17": 4.0,
+   "18": 3.0,
+   "19": 2.0,
+   "20": false
+  },
+  "interpretation_inferred": {
+   "enable": "SCOUT0 (default off)",
+   "strength": "SCOUT2 = 0.9",
+   "eq_db_10band_31Hz_to_16kHz": [
+    2,
+    3,
+    3,
+    -2,
+    -2,
+    0,
+    3,
+    4,
+    3,
+    2
+   ]
+  }
+ },
+ "eq_presets": {
+  "Gaming": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      3
+     ],
+     [
+      250,
+      -2
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      2
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      3
+     ],
+     [
+      250,
+      -2
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      2
+     ]
+    ]
+   }
+  },
+  "Music": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      -1
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      -5
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      -1
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      -5
+     ]
+    ]
+   }
+  },
+  "Movie": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      2
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      1
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      2
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      1
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   }
+  },
+  "Acoustic": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      2
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      2
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "Classical": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      1.5
+     ],
+     [
+      250,
+      2
+     ],
+     [
+      500,
+      1
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      1
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      1.5
+     ],
+     [
+      250,
+      2
+     ],
+     [
+      500,
+      1
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      1
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "Country": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      2
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      2.5
+     ],
+     [
+      4000,
+      2
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      2
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      2.5
+     ],
+     [
+      4000,
+      2
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "Dance": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      1
+     ],
+     [
+      250,
+      1.5
+     ],
+     [
+      500,
+      0.5
+     ],
+     [
+      1000,
+      1.5
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      1
+     ],
+     [
+      8000,
+      2.5
+     ],
+     [
+      16000,
+      2.5
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      1
+     ],
+     [
+      250,
+      1.5
+     ],
+     [
+      500,
+      0.5
+     ],
+     [
+      1000,
+      1.5
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      1
+     ],
+     [
+      8000,
+      2.5
+     ],
+     [
+      16000,
+      2.5
+     ]
+    ]
+   }
+  },
+  "Flat": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   }
+  },
+  "HipHop": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      2.5
+     ],
+     [
+      500,
+      1.5
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      -2.5
+     ],
+     [
+      8000,
+      -1
+     ],
+     [
+      16000,
+      -1.5
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      2.5
+     ],
+     [
+      500,
+      1.5
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      -2.5
+     ],
+     [
+      8000,
+      -1
+     ],
+     [
+      16000,
+      -1.5
+     ]
+    ]
+   }
+  },
+  "Jazz": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      2.5
+     ],
+     [
+      500,
+      2.5
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      1
+     ],
+     [
+      4000,
+      1
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      2.5
+     ],
+     [
+      500,
+      2.5
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      1
+     ],
+     [
+      4000,
+      1
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "Pop": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      1
+     ],
+     [
+      250,
+      1
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      0.5
+     ],
+     [
+      4000,
+      0.5
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      1
+     ],
+     [
+      250,
+      1
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2.5
+     ],
+     [
+      2000,
+      0.5
+     ],
+     [
+      4000,
+      0.5
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "RnB": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      -1.5
+     ],
+     [
+      500,
+      2.5
+     ],
+     [
+      1000,
+      1.5
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      -1.5
+     ],
+     [
+      500,
+      2.5
+     ],
+     [
+      1000,
+      1.5
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   }
+  },
+  "Rock": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      1
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      1
+     ],
+     [
+      4000,
+      -1
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      1
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      1
+     ],
+     [
+      4000,
+      -1
+     ],
+     [
+      8000,
+      3
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "Vocal": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      -1.5
+     ],
+     [
+      250,
+      -0.5
+     ],
+     [
+      500,
+      3
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      3
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      -1.5
+     ],
+     [
+      250,
+      -0.5
+     ],
+     [
+      500,
+      3
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      3
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   }
+  },
+  "PUBG": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      3
+     ],
+     [
+      125,
+      -4
+     ],
+     [
+      250,
+      -4
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   }
+  },
+  "Overwatch2": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      2
+     ],
+     [
+      62,
+      2.5
+     ],
+     [
+      125,
+      1.5
+     ],
+     [
+      250,
+      -1.5
+     ],
+     [
+      500,
+      1.5
+     ],
+     [
+      1000,
+      2
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      -3.5
+     ],
+     [
+      8000,
+      1.5
+     ],
+     [
+      16000,
+      2
+     ]
+    ]
+   }
+  },
+  "FPS": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      3
+     ],
+     [
+      62,
+      3
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      3
+     ],
+     [
+      2000,
+      3
+     ],
+     [
+      4000,
+      -3
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      2
+     ],
+     [
+      62,
+      3
+     ],
+     [
+      125,
+      -2
+     ],
+     [
+      250,
+      -2
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      -5
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      1
+     ]
+    ]
+   }
+  },
+  "Dota2": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      -5
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      -3
+     ],
+     [
+      250,
+      -4
+     ],
+     [
+      500,
+      -5
+     ],
+     [
+      1000,
+      -1
+     ],
+     [
+      2000,
+      -3
+     ],
+     [
+      4000,
+      -2
+     ],
+     [
+      8000,
+      -3
+     ],
+     [
+      16000,
+      -1
+     ]
+    ]
+   }
+  },
+  "CounterStrikeGlobalOffensive": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      -5
+     ],
+     [
+      62,
+      3
+     ],
+     [
+      125,
+      -3
+     ],
+     [
+      250,
+      -3
+     ],
+     [
+      500,
+      -2
+     ],
+     [
+      1000,
+      -2
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      3
+     ]
+    ]
+   }
+  },
+  "CallofDutySeries": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      2
+     ],
+     [
+      2000,
+      3
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      4
+     ],
+     [
+      62,
+      3
+     ],
+     [
+      125,
+      -1
+     ],
+     [
+      250,
+      -2
+     ],
+     [
+      500,
+      2
+     ],
+     [
+      1000,
+      2
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      -4
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      2
+     ]
+    ]
+   }
+  },
+  "ArenaOfValor": {
+   "speaker": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      0
+     ],
+     [
+      62,
+      0
+     ],
+     [
+      125,
+      0
+     ],
+     [
+      250,
+      0
+     ],
+     [
+      500,
+      0
+     ],
+     [
+      1000,
+      0
+     ],
+     [
+      2000,
+      0
+     ],
+     [
+      4000,
+      0
+     ],
+     [
+      8000,
+      0
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   },
+   "headphone": {
+    "preamp_db": 0.0,
+    "bands": [
+     [
+      31,
+      2
+     ],
+     [
+      62,
+      2
+     ],
+     [
+      125,
+      2
+     ],
+     [
+      250,
+      -2
+     ],
+     [
+      500,
+      -2
+     ],
+     [
+      1000,
+      2
+     ],
+     [
+      2000,
+      2
+     ],
+     [
+      4000,
+      -3
+     ],
+     [
+      8000,
+      2
+     ],
+     [
+      16000,
+      0
+     ]
+    ]
+   }
+  }
+ }
+}

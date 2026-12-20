@@ -14,14 +14,17 @@ use std::{
 };
 
 use koondsp_core::{
-    DEFAULT_SAMPLE_RATE, Preset,
+    DEFAULT_SAMPLE_RATE, Preset, calibration,
     convolver::Kernel,
     effects::Liveprog,
     engine::{self, Controls, Engine},
     impulse::Impulse,
     script::Instance,
 };
-use koondsp_ipc::{AudioStatus, Device, Health, Meters, Request, Response, ScriptError, State};
+use koondsp_ipc::{
+    AudioStatus, Calibration, Device, Health, Meters, OutputKind, Request, Response, ScriptError,
+    State,
+};
 use koondsp_liveprog::{ErrorKind, Program, Values};
 
 use crate::{
@@ -37,6 +40,11 @@ const METER_INTERVAL: Duration = Duration::from_millis(25);
 pub struct Output {
     pub id: String,
     pub label: String,
+    pub kind: OutputKind,
+    /// Whether there is a calibration for the speakers of this sound card.
+    pub has_calibration: bool,
+    /// Whether this output is these speakers.
+    pub is_calibrated: bool,
 }
 
 /// The impulse response of the current preset. Kept, because preparing it takes time.
@@ -139,6 +147,8 @@ pub struct Session {
     sample_rate: u32,
     impulse: Option<Loaded>,
     script: Option<Script>,
+    /// Calibration of the speakers. Kept, because preparing it takes time.
+    calibration: Option<Arc<Kernel>>,
     meters: Meters,
     meters_read: Option<Instant>,
     /// Whether the original plays instead, for comparison. Not saved.
@@ -163,6 +173,7 @@ impl Session {
             sample_rate: DEFAULT_SAMPLE_RATE as u32,
             impulse: None,
             script: None,
+            calibration: None,
             meters: Meters::default(),
             meters_read: None,
             compare: false,
@@ -219,7 +230,51 @@ impl Session {
         if self.active != active {
             self.active = active;
             self.apply_sound_for_output();
+        } else {
+            // What is known about it may have changed.
+            self.update_engine();
         }
+    }
+
+    fn active_output(&self) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .find(|o| self.active.as_ref() == Some(&o.id))
+    }
+
+    /// Whether the output in use gets the calibration of the speakers: what the user has chosen
+    /// for it, or else only if it was made for it. `None` if this computer has no such speakers,
+    /// whatever was chosen before.
+    fn active_calibration(&self) -> Option<Calibration> {
+        if !self.outputs.iter().any(|o| o.has_calibration) {
+            return None;
+        }
+        let output = self.active_output()?;
+        let chosen = self.persistent.calibration.get(&output.id);
+        Some(Calibration {
+            enabled: chosen.copied().unwrap_or(output.is_calibrated),
+            is_suitable: output.is_calibrated,
+        })
+    }
+
+    fn output_kind(&self) -> OutputKind {
+        self.active_output().map(|o| o.kind).unwrap_or_default()
+    }
+
+    fn set_calibration(&mut self, enabled: bool) {
+        if self.active_calibration().is_none() {
+            return;
+        }
+        let Some(output) = self.active_output() else {
+            return;
+        };
+        let (id, is_automatic) = (output.id.clone(), output.is_calibrated == enabled);
+        if is_automatic {
+            self.persistent.calibration.remove(&id);
+        } else {
+            self.persistent.calibration.insert(id, enabled);
+        }
+        self.changed();
     }
 
     pub fn respond(&mut self, request: Request) -> Result<Response, StoreError> {
@@ -250,6 +305,7 @@ impl Session {
                     self.update_engine();
                 }
             }
+            Request::SetCalibration { enabled } => self.set_calibration(enabled),
             Request::SetPreset { preset } => {
                 validate(&preset)?;
                 self.set_preset(preset);
@@ -369,6 +425,8 @@ impl Session {
             }),
             scripts: self.store.scripts()?,
             script: self.script.as_ref().map(Script::describe),
+            output_kind: self.output_kind(),
+            calibration: self.active_calibration(),
         })
     }
 
@@ -509,6 +567,8 @@ impl Session {
     fn update_engine(&mut self) {
         self.prepare_impulse();
         self.prepare_script();
+        self.prepare_calibration();
+        let output = self.output_kind();
         if let Some(controls) = &mut self.controls {
             let content = self.impulse.as_ref().and_then(|l| l.content.as_ref());
             controls.set_kernel(content.map(|(_, kernel)| Arc::clone(kernel)));
@@ -517,8 +577,22 @@ impl Session {
                 let instance = attempt.result.as_ref().ok()?;
                 Some((Arc::clone(instance), attempt.values))
             }));
+            controls.set_output(output, self.calibration.clone());
             controls.set(&self.preset, self.persistent.dsp_enabled);
             controls.set_compare(self.compare);
+        }
+    }
+
+    /// Makes sure that `calibration` is there at the current sample rate if the output needs it.
+    fn prepare_calibration(&mut self) {
+        if !self.active_calibration().is_some_and(|c| c.enabled) {
+            self.calibration = None;
+        } else if self
+            .calibration
+            .as_ref()
+            .is_none_or(|kernel| kernel.sample_rate() != self.sample_rate)
+        {
+            self.calibration = Some(Arc::new(calibration::kernel(self.sample_rate)));
         }
     }
 
@@ -628,6 +702,7 @@ mod tests {
 
     const JACK: &str = "alsa#headphones";
     const BUDS: &str = "bluez_output.AA_BB";
+    const SPEAKERS: &str = "alsa#speaker";
 
     fn sound(gain: f64) -> Preset {
         Preset {
@@ -671,6 +746,13 @@ mod tests {
             .map(|id| Output {
                 id: (*id).into(),
                 label: format!("Label of {id}"),
+                kind: if *id == SPEAKERS {
+                    OutputKind::Speaker
+                } else {
+                    OutputKind::Headphone
+                },
+                has_calibration: *id == SPEAKERS,
+                is_calibrated: *id == SPEAKERS,
             })
             .collect();
         s.set_outputs(outputs, active.map(Into::into));
@@ -688,6 +770,93 @@ mod tests {
 
     fn select(name: &str) -> Request {
         Request::SelectProfile { name: name.into() }
+    }
+
+    #[test]
+    fn the_calibration_follows_the_output_and_the_wish_of_the_user() {
+        let (dir, mut s) = prepared();
+        let all = [JACK, BUDS, SPEAKERS];
+        let calibration = |s: &mut Session, active| {
+            plug(s, &all, Some(active));
+            let state = state(s);
+            let calibration = state.calibration.unwrap();
+            assert_eq!(calibration.is_suitable, active == SPEAKERS);
+            // What clients are told is what the engine gets.
+            assert_eq!(s.calibration.is_some(), calibration.enabled);
+            calibration.enabled
+        };
+        assert!(!calibration(&mut s, JACK));
+        assert!(calibration(&mut s, SPEAKERS));
+        assert!(!calibration(&mut s, BUDS));
+
+        // Independent of whether profiles are switched
+        ask(&mut s, Request::SetAutoSwitch { enabled: false });
+        assert!(calibration(&mut s, SPEAKERS));
+        assert!(!calibration(&mut s, JACK));
+
+        // Each choice only concerns the output it was made for.
+        ask(&mut s, Request::SetCalibration { enabled: true });
+        assert!(calibration(&mut s, JACK));
+        assert!(!calibration(&mut s, BUDS));
+        assert!(calibration(&mut s, SPEAKERS));
+        ask(&mut s, Request::SetCalibration { enabled: false });
+        assert!(!calibration(&mut s, SPEAKERS));
+        s.save().unwrap();
+        let mut s = open(&dir);
+        assert!(!calibration(&mut s, SPEAKERS));
+        assert!(calibration(&mut s, JACK));
+
+        // Back to what would happen by itself, which is not worth remembering.
+        ask(&mut s, Request::SetCalibration { enabled: false });
+        calibration(&mut s, SPEAKERS);
+        ask(&mut s, Request::SetCalibration { enabled: true });
+        assert!(s.persistent.calibration.is_empty());
+
+        // The kernel has to suit the sample rate.
+        s.set_sample_rate(44_100);
+        assert_eq!(s.calibration.as_ref().unwrap().sample_rate(), 44_100);
+
+        plug(&mut s, &[], None);
+        let revision = state(&mut s).revision;
+        let after = ask(&mut s, Request::SetCalibration { enabled: true });
+        assert_eq!((after.calibration, after.revision), (None, revision));
+    }
+
+    #[test]
+    fn other_hardware_never_gets_the_calibration() {
+        let (_dir, mut s) = prepared();
+        // Settings that were copied from the laptop
+        s.persistent.calibration.insert(JACK.into(), true);
+        plug(&mut s, &[JACK, BUDS], Some(BUDS));
+        plug(&mut s, &[JACK, BUDS], Some(JACK));
+        let before = state(&mut s);
+        assert_eq!(before.calibration, None);
+        let after = ask(&mut s, Request::SetCalibration { enabled: true });
+        assert_eq!(after, before);
+        assert!(s.calibration.is_none());
+    }
+
+    #[test]
+    fn modes_are_part_of_the_sound_and_follow_the_kind_of_output() {
+        let (dir, mut s) = prepared();
+        let mut preset = sound(9.0);
+        preset.effects.studio = koondsp_core::studio::Settings::new("FPS");
+        ask(
+            &mut s,
+            Request::SetPreset {
+                preset: preset.clone(),
+            },
+        );
+        plug(&mut s, &[JACK, SPEAKERS], Some(SPEAKERS));
+        let st = state(&mut s);
+        assert_eq!(
+            (st.preset, st.output_kind),
+            (preset.clone(), OutputKind::Speaker)
+        );
+        plug(&mut s, &[JACK, SPEAKERS], Some(JACK));
+        assert_eq!(state(&mut s).output_kind, OutputKind::Headphone);
+        s.save().unwrap();
+        assert_eq!(state(&mut open(&dir)).preset, preset);
     }
 
     #[test]

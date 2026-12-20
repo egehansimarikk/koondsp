@@ -5,8 +5,10 @@
 
 use std::{error::Error, fs::File, path::Path, rc::Rc, time::Duration};
 
-use koondsp_core::{Preset as Sound, factory, graphic::Layout, reverb};
-use koondsp_ipc::{AudioStatus, Device, Health, Impulse, Meters, Script, State};
+use koondsp_core::{Preset as Sound, factory, graphic::Layout, reverb, studio};
+use koondsp_ipc::{
+    AudioStatus, Calibration, Device, Health, Impulse, Meters, OutputKind, Script, State,
+};
 use koondsp_liveprog::{Program, builtin};
 use slint::{
     ComponentHandle, Global, LogicalPosition, Timer,
@@ -24,7 +26,7 @@ use crate::{
 
 const SCRIPT: &str = "builtin/hadamVerb";
 /// Name and index of each page, and whether the parametric one shows AutoEQ.
-const PAGES: [(&str, i32, bool); 10] = [
+const PAGES: [(&str, i32, bool); 11] = [
     ("overview", 0, false),
     ("equalizer", 1, false),
     ("autoeq", 1, true),
@@ -34,7 +36,8 @@ const PAGES: [(&str, i32, bool); 10] = [
     ("reverb", 5, false),
     ("convolver", 6, false),
     ("liveprog", 7, false),
-    ("settings", 8, false),
+    ("studio", 8, false),
+    ("settings", 9, false),
 ];
 
 pub fn write_all(dir: &Path) -> Result<(), Box<dyn Error>> {
@@ -124,7 +127,8 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
     for (language, code) in ["en", "tr"].iter().enumerate() {
         backend.invoke_set_language(language as i32);
         show_factory_preset(app);
-        for (name, page, show_autoeq) in PAGES.into_iter().take(2) {
+        let pages = PAGES.into_iter();
+        for (name, page, show_autoeq) in pages.filter(|p| matches!(p.1, 0 | 1 | 8) && !p.2) {
             ui.set_page(page);
             ui.set_show_autoeq(show_autoeq);
             settle().await;
@@ -162,6 +166,8 @@ fn show_factory_preset(app: &App) {
     let state = State {
         profile: Some(factory.id.clone()),
         preset: factory.preset.clone(),
+        // As on any other computer
+        calibration: None,
         ..example(app)
     };
     app.handle_daemon_event(Event::State {
@@ -242,6 +248,11 @@ fn example(app: &App) -> State {
                 .map(|program| program.metadata().clone()),
             error: None,
         }),
+        output_kind: OutputKind::Headphone,
+        calibration: Some(Calibration {
+            enabled: false,
+            is_suitable: false,
+        }),
     }
 }
 
@@ -263,6 +274,7 @@ fn with_effects(mut sound: Sound) -> Sound {
         ..reverb::Settings::PRESETS[3]
     };
     effects.compressor.enabled = true;
+    effects.studio = studio::Settings::new("Music");
     effects.ddc.name = "DT 770 Pro".into();
     effects.ddc.sections_48000 = vec![[1.0, 0.0, 0.0, 0.0, 0.0]; 22];
     effects.liveprog.enabled = true;

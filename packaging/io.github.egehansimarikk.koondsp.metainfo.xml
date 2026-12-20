@@ -69,13 +69,29 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.2" date="2026-12-17">
+    <release version="0.1.2" date="2026-12-20">
       <url type="details">https://github.com/egehansimarikk/koondsp/releases/tag/v0.1.2</url>
       <description>
-        <p>A Debian package, and a check for updates in the settings that can install it.</p>
-        <p xml:lang="tr">Debian paketi ve ayarlarda onu kurabilen bir güncelleme denetimi.</p>
-        <p>Compare with the original at the same loudness, turn automatic switching between output devices off, and see how the engine is doing.</p>
-        <p xml:lang="tr">Özgün sesle aynı ses yüksekliğinde karşılaştırın, çıkış aygıtları arasındaki otomatik geçişi kapatın ve motorun durumunu görün.</p>
+        <p>Sound modes, a speaker calibration, and easier updates.</p>
+        <p xml:lang="tr">Ses modları, hoparlör kalibrasyonu ve daha kolay güncelleme.</p>
+        <ul>
+          <li>Studio Modes for music, movies and games, with sliders for surround, crystalizer, bass and smart volume</li>
+          <li xml:lang="tr">Müzik, film ve oyunlar için Stüdyo Modları; surround, kristalleştirici, bas ve akıllı ses sürgüleriyle</li>
+          <li>Calibration for the built-in speakers of supported laptops that turns itself off for headphones</li>
+          <li xml:lang="tr">Desteklenen dizüstü bilgisayarların dahili hoparlörleri için, kulaklıkta kendiliğinden kapanan kalibrasyon</li>
+          <li>Compare with the original at the same loudness</li>
+          <li xml:lang="tr">Özgün sesle aynı ses yüksekliğinde karşılaştırma</li>
+          <li>A switch for changing profiles automatically with the output device</li>
+          <li xml:lang="tr">Çıkış aygıtıyla birlikte profilin otomatik değişmesi için bir anahtar</li>
+          <li>Load, buffer size and dropouts of the engine in the settings</li>
+          <li xml:lang="tr">Ayarlarda motorun yükü, arabellek boyutu ve ses kesintileri</li>
+          <li>A check for updates on GitHub that can install Debian packages</li>
+          <li xml:lang="tr">GitHub'daki güncellemeleri denetleme ve Debian paketlerini kurabilme</li>
+          <li>A Debian package</li>
+          <li xml:lang="tr">Debian paketi</li>
+          <li>The limiter now leaves 0.5 dB of headroom</li>
+          <li xml:lang="tr">Sınırlayıcı artık 0,5 dB pay bırakıyor</li>
+        </ul>
       </description>
     </release>
     <release version="0.1.1" date="2026-12-13">

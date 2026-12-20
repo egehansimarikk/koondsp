@@ -11,12 +11,13 @@ use std::{
 use std::sync::Arc;
 
 use koondsp_core::{
-    Filter, FilterKind, Preset,
+    Filter, FilterKind, Preset, calibration,
     convolver::Kernel,
     ddc, engine,
     graphic::{self, GraphicEq},
     impulse::Impulse,
     script::Instance,
+    studio::{self, OutputKind},
 };
 use koondsp_liveprog::{Program, builtin};
 
@@ -73,6 +74,14 @@ fn processing_never_allocates_or_frees() {
         effects.reverb.size = 0.2 * step as f64;
         effects.compressor.enabled = true;
         effects.liveprog.enabled = true;
+        effects.studio = studio::Settings::new(&studio::modes()[step].name);
+        let calibration = (step != 2).then(|| Arc::new(calibration::kernel(*rate as u32)));
+        let kind = if step % 2 == 0 {
+            OutputKind::Speaker
+        } else {
+            OutputKind::Headphone
+        };
+        controls.set_output(kind, calibration);
         // Replaces the previous script and kernel, which the engine must not free.
         controls.set_kernel(Some(Arc::new(Kernel::new(&impulse, *rate as u32))));
         let program = Arc::new(Program::compile(builtin::scripts()[step].source).unwrap());

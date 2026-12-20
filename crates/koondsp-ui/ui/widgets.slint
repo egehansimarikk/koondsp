@@ -714,17 +714,17 @@ export component NavItem inherits Rectangle {
     in property <bool> active;
     callback clicked;
 
-    height: 60px;
+    height: 56px;
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.active;
     accessible-action-default => { root.clicked(); }
 
     pill := Rectangle {
-        y: 3px;
+        y: 2px;
         width: 60px;
-        height: 34px;
-        border-radius: 17px;
+        height: 32px;
+        border-radius: 16px;
         Rectangle {
             width: root.active ? parent.width : 24px;
             height: parent.height;
@@ -748,7 +748,7 @@ export component NavItem inherits Rectangle {
         }
     }
     Text {
-        y: 40px;
+        y: 37px;
         text: root.text;
         font-size: Theme.label;
         font-weight: root.active ? 700 : 500;

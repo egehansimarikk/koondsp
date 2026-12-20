@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The real-time signal chain for one stereo stream: convolver, preamp, DDC filters, parametric and
-//! graphic equalizer, bass boost, tube, stereo width, crossfeed, reverb, script, compressor and
-//! limiter.
+//! graphic equalizer, bass boost, tube, stereo width, crossfeed, reverb, script, compressor, sound
+//! mode, calibration of the speakers and limiter.
 //!
 //! [`create`] returns two halves. [`Controls`] stays with the control threads, [`Engine`] moves to
 //! the audio thread. They share a triple buffer for parameters and a few atomics for the meters:
@@ -11,6 +11,7 @@
 //! New parameters take effect by crossfading from the old filter chain to the new one. That is
 //! free of clicks for every kind of change, including another filter type or number of filters.
 //! The convolver comes first because it needs to hear the same input before and after a change.
+//! The calibration is a convolver as well, and hears the faded sound of everything before it.
 //! Reverb and script have too much memory to exist twice. They run once, between the two faded
 //! parts of the chain, and change over by themselves in the same time.
 //!
@@ -45,6 +46,7 @@ use crate::{
     reverb::{self, Reverb},
     script::{Instance, Stage},
     stereo,
+    studio::{OutputKind, Sound, Studio},
     tube::{self, Tube},
 };
 
@@ -143,6 +145,8 @@ struct Parameters {
     reverb: Option<reverb::Settings>,
     script: Option<(Shared<Instance>, Values)>,
     compressor: Option<compressor::Settings>,
+    studio: Option<Sound>,
+    calibration: Option<Shared<Kernel>>,
 }
 
 impl Parameters {
@@ -160,12 +164,15 @@ impl Parameters {
         reverb: None,
         script: None,
         compressor: None,
+        studio: None,
+        calibration: None,
     };
 
     fn new(
         preset: &Preset,
         kernel: Option<&Arc<Kernel>>,
         script: Option<(&Arc<Instance>, Values)>,
+        output: (OutputKind, Option<&Arc<Kernel>>),
         enabled: bool,
     ) -> Self {
         // Nobody should pass on such a preset, but noise at full volume would be a bad answer.
@@ -175,6 +182,7 @@ impl Parameters {
         let effects = &preset.effects;
         let graphic = Some(&effects.graphic).filter(|g| g.enabled);
         let (low, high) = stereo::WIDTH_RANGE;
+        let (output, calibration) = output;
         Self {
             enabled: true,
             preamp_db: preset.preamp_db,
@@ -197,6 +205,8 @@ impl Parameters {
                 .filter(|_| effects.liveprog.enabled)
                 .map(|(instance, values)| (Shared(Arc::clone(instance)), values)),
             compressor: Some(effects.compressor).filter(|c| c.enabled),
+            studio: effects.studio.resolve(output),
+            calibration: calibration.map(|k| Shared(Arc::clone(k))),
         }
     }
 
@@ -204,6 +214,12 @@ impl Parameters {
     /// suitable one arrives a moment later.
     fn kernel(&self, sample_rate: f64) -> Option<&Arc<Kernel>> {
         let (Shared(kernel), _) = self.convolver.as_ref()?;
+        (f64::from(kernel.sample_rate()) == sample_rate).then_some(kernel)
+    }
+
+    /// The calibration, with the same restriction.
+    fn calibration(&self, sample_rate: f64) -> Option<&Arc<Kernel>> {
+        let Shared(kernel) = self.calibration.as_ref()?;
         (f64::from(kernel.sample_rate()) == sample_rate).then_some(kernel)
     }
 
@@ -263,6 +279,8 @@ pub fn create() -> (Controls, Engine) {
         kernels: Kept::new(),
         scripts: Kept::new(),
         values: None,
+        output: OutputKind::default(),
+        calibrations: Kept::new(),
     };
     (controls, Engine::new(output, peaks, comparison))
 }
@@ -277,6 +295,8 @@ pub struct Controls {
     scripts: Kept<Instance>,
     /// Parameters of the script.
     values: Option<Values>,
+    output: OutputKind,
+    calibrations: Kept<Kernel>,
 }
 
 impl Controls {
@@ -285,9 +305,11 @@ impl Controls {
     pub fn set(&mut self, preset: &Preset, enabled: bool) {
         let script = self.scripts.current.as_ref().zip(self.values);
         let kernel = self.kernels.current.as_ref();
-        let parameters = Parameters::new(preset, kernel, script, enabled);
+        let output = (self.output, self.calibrations.current.as_ref());
+        let parameters = Parameters::new(preset, kernel, script, output, enabled);
         self.parameters.write(parameters);
         self.kernels.clean_up();
+        self.calibrations.clean_up();
         self.scripts.clean_up();
     }
 
@@ -303,6 +325,14 @@ impl Controls {
         let (instance, values) = script.unzip();
         self.scripts.set(instance);
         self.values = values;
+    }
+
+    /// Describes the output that the next call of [`Self::set`] takes into account: what the sound
+    /// is heard through, and the correction that this very output needs. The latter must have been
+    /// made for the sample rate the engine runs at.
+    pub fn set_output(&mut self, kind: OutputKind, calibration: Option<Arc<Kernel>>) {
+        self.output = kind;
+        self.calibrations.set(calibration);
     }
 
     /// Plays the original at the loudness of the processed sound, to compare the two. Has no
@@ -375,6 +405,7 @@ struct Chain {
     tube: Option<Tube>,
     crossfeed: Option<Crossfeed>,
     compressor: Option<Compressor>,
+    studio: Option<Studio>,
 }
 
 impl Chain {
@@ -397,6 +428,7 @@ impl Chain {
             compressor: parameters
                 .compressor
                 .map(|c| Compressor::new(&c, sample_rate)),
+            studio: parameters.studio.map(|s| Studio::new(&s, sample_rate)),
             parameters,
         }
     }
@@ -431,6 +463,9 @@ impl Chain {
         if let (Some(new), Some(old)) = (&mut chain.compressor, &previous.compressor) {
             new.continue_from(old);
         }
+        if let (Some(new), Some(old)) = (&mut chain.studio, &previous.studio) {
+            new.continue_from(old, sample_rate);
+        }
         chain
     }
 
@@ -461,13 +496,16 @@ impl Chain {
         frame
     }
 
-    /// Everything after the script.
+    /// Everything between the script and the calibration.
     #[inline]
-    fn finish(&mut self, frame: [f64; 2]) -> [f64; 2] {
-        match &mut self.compressor {
-            Some(compressor) => compressor.process(frame),
-            None => frame,
+    fn finish(&mut self, mut frame: [f64; 2]) -> [f64; 2] {
+        if let Some(compressor) = &mut self.compressor {
+            frame = compressor.process(frame);
         }
+        if let Some(studio) = &mut self.studio {
+            frame = studio.process(frame);
+        }
+        frame
     }
 
     fn flush_denormals(&mut self) {
@@ -486,6 +524,9 @@ impl Chain {
         if let Some(compressor) = &mut self.compressor {
             compressor.flush_denormals();
         }
+        if let Some(studio) = &mut self.studio {
+            studio.flush_denormals();
+        }
         if let Some(crossfeed) = &mut self.crossfeed {
             crossfeed.flush_denormals();
         }
@@ -499,7 +540,7 @@ pub struct Engine {
     peaks: Arc<PeakTracker>,
     sample_rate: f64,
     convolver: Convolver,
-    /// Parameters that wait until the convolver is ready for them.
+    /// Parameters that wait until both convolvers are ready for them.
     pending: Option<Parameters>,
     current: Chain,
     /// Chain being faded in, while `fade_position` is below `fade_length`.
@@ -508,6 +549,7 @@ pub struct Engine {
     fade_length: usize,
     reverb: Reverb,
     script: Stage,
+    calibrator: Convolver,
     limiter: Limiter,
 
     comparison: Arc<Comparison>,
@@ -539,6 +581,7 @@ impl Engine {
             fade_length,
             reverb: Reverb::new(sample_rate),
             script: Stage::default(),
+            calibrator: Convolver::new(),
             limiter: Limiter::new(sample_rate),
             comparison,
             matcher: Matcher::new(sample_rate),
@@ -592,10 +635,13 @@ impl Engine {
             .restart(parameters.kernel(sample_rate).map(Arc::clone));
         self.reverb.restart(parameters.reverb.as_ref(), sample_rate);
         self.script.restart(parameters.script(sample_rate));
+        self.calibrator
+            .restart(parameters.calibration(sample_rate).map(Arc::clone));
         self.pending = None;
         // It may refer to a script that is no longer in use.
         self.next.parameters.convolver = None;
         self.next.parameters.script = None;
+        self.next.parameters.calibration = None;
         self.current = Chain::new(parameters, sample_rate);
         self.fade_length = ((sample_rate * CROSSFADE_SECONDS) as usize).max(1);
         self.fade_position = self.fade_length;
@@ -616,10 +662,15 @@ impl Engine {
                 if !self.convolver.uses(kernel) {
                     self.convolver.prepare(kernel.map(Arc::clone));
                 }
+                let calibration = parameters.calibration(self.sample_rate);
+                if !self.calibrator.uses(calibration) {
+                    self.calibrator.prepare(calibration.map(Arc::clone));
+                }
                 self.pending = Some(parameters);
             }
         }
         if self.convolver.is_ready()
+            && self.calibrator.is_ready()
             && let Some(parameters) = self.pending.take()
         {
             self.reverb.change(parameters.reverb.as_ref());
@@ -655,14 +706,20 @@ impl Engine {
         let mut output = self.current.finish(frame);
         if is_fading {
             fade(&mut output, self.next.finish(frame), weight);
+        }
+        let (mut output, next_output) = self.calibrator.process(output);
+        if is_fading {
+            fade(&mut output, next_output, weight);
             if !self.is_fading() {
                 std::mem::swap(&mut self.current, &mut self.next);
                 self.convolver.finish_switch();
+                self.calibrator.finish_switch();
                 self.reverb.finish_change();
                 self.script.finish_change();
-                // Lets the control side free the old kernel and the old script.
+                // Lets the control side free the old kernels and the old script.
                 self.next.parameters.convolver = None;
                 self.next.parameters.script = None;
+                self.next.parameters.calibration = None;
             }
         }
         let processed = self.limiter.process(output, limit);
@@ -711,10 +768,12 @@ fn fade(frame: &mut [f64; 2], next: [f64; 2], weight: f64) {
 mod tests {
     use super::*;
     use crate::{
+        calibration,
         graphic::{GraphicEq, Layout},
         impulse::Impulse,
         limiter::CEILING_DB,
         response::chain_response_db,
+        studio,
     };
     use std::{
         sync::atomic::{AtomicBool, Ordering},
@@ -1014,7 +1073,7 @@ mod tests {
         run(&mut engine, &[0.1; 4800]);
         assert_eq!(
             engine.current.parameters,
-            Parameters::new(&preset(7), None, None, true)
+            Parameters::new(&preset(7), None, None, (OutputKind::Speaker, None), true)
         );
     }
 
@@ -1128,7 +1187,9 @@ mod tests {
         controls.set(&preset, true);
         let mut level = |rate| {
             let mut last = 0.0;
-            engine.process(rate, 9600, |_| [0.5; 2], |_, [l, _]| last = l);
+            for _ in 0..4 {
+                engine.process(rate, 2400, |_| [0.5; 2], |_, [l, _]| last = l);
+            }
             last
         };
         assert_eq!(level(48_000.0), 0.25);
@@ -1289,7 +1350,7 @@ mod tests {
         controls.set(&preset, true);
         let output = run(&mut engine, &[1.0; 48_000]);
         assert!(peak(&output) <= db_to_gain(CEILING_DB));
-        assert!(output[47_999] > 0.95);
+        assert!(f64::from(output[47_999]) > 0.99 * db_to_gain(CEILING_DB));
     }
 
     #[test]
@@ -1319,7 +1380,8 @@ mod tests {
 
     #[test]
     fn invalid_presets_are_bypassed() {
-        let change: [fn(&mut Preset); 5] = [
+        let change: [fn(&mut Preset); 6] = [
+            |p| p.effects.studio.surround = Some(f64::NAN),
             |p| p.effects.crossfeed.freq = f64::NAN,
             |p| p.effects.reverb.mix = f64::INFINITY,
             |p| p.effects.tube.drive = f64::NAN,
@@ -1331,8 +1393,150 @@ mod tests {
             let mut preset = all_effects();
             assert!(preset.is_valid());
             change(&mut preset);
-            let parameters = Parameters::new(&preset, None, None, true);
+            let output = (OutputKind::Speaker, None);
+            let parameters = Parameters::new(&preset, None, None, output, true);
             assert_eq!(parameters, Parameters::BYPASS);
+        }
+    }
+
+    /// Level in dB of a tone in both channels after the sound has settled.
+    fn level_db(engine: &mut Engine, rate: f64, freq: f64) -> [f64; 2] {
+        const BLOCK: usize = 441;
+        let mut peaks = [0.0f64; 2];
+        let tone = |i: usize| 0.1 * (2.0 * PI * freq * i as f64 / rate).sin();
+        for start in (0..rate as usize).step_by(BLOCK) {
+            let mut block = [[0.0; 2]; BLOCK];
+            engine.process(
+                rate,
+                BLOCK,
+                |i| [tone(start + i) as f32; 2],
+                |i, frame| block[i] = frame,
+            );
+            if start > rate as usize / 2 {
+                for (peak, x) in peaks.iter_mut().zip([0, 1].map(|c| block.map(|f| f[c]))) {
+                    *peak = x.iter().fold(*peak, |p, x| p.max(f64::from(x.abs())));
+                }
+            }
+        }
+        peaks.map(|p| 20.0 * (p / 0.1).log10())
+    }
+
+    #[test]
+    fn the_calibration_comes_and_goes_with_the_output() {
+        let (mut controls, mut engine) = create();
+        let preset = Preset::default();
+        let close = |[l, r]: [f64; 2], left: f64, right: f64| {
+            assert!((l - left).abs() < 0.2 && (r - right).abs() < 0.2, "{l} {r}");
+        };
+        let made_for = |rate| Some(Arc::new(calibration::kernel(rate)));
+        controls.set_output(OutputKind::Speaker, made_for(48_000));
+        controls.set(&preset, true);
+        close(level_db(&mut engine, FS, 2500.0), -6.6, -11.3);
+        // Headphones are plugged in: neither filter nor preamp may stay.
+        controls.set_output(OutputKind::Headphone, None);
+        controls.set(&preset, true);
+        close(level_db(&mut engine, FS, 2500.0), 0.0, 0.0);
+        controls.set_output(OutputKind::Speaker, made_for(48_000));
+        controls.set(&preset, true);
+        close(level_db(&mut engine, FS, 2500.0), -6.6, -11.3);
+        // After a change of the rate, it waits for one that suits.
+        close(level_db(&mut engine, 44_100.0, 2500.0), 0.0, 0.0);
+        controls.set_output(OutputKind::Speaker, made_for(44_100));
+        controls.set(&preset, true);
+        close(level_db(&mut engine, 44_100.0, 2500.0), -6.6, -11.3);
+        // Bypassing means bypassing everything.
+        controls.set(&preset, false);
+        close(level_db(&mut engine, 44_100.0, 2500.0), 0.0, 0.0);
+        assert!(controls.calibrations.all.len() <= 2);
+    }
+
+    #[test]
+    fn a_mode_sounds_different_through_headphones() {
+        let (mut controls, mut engine) = create();
+        let mut preset = Preset::default();
+        // Of PUBG, the speakers only get effects that a tone in the middle does not notice.
+        preset.effects.studio = studio::Settings::new("PUBG");
+        controls.set_output(OutputKind::Speaker, None);
+        controls.set(&preset, true);
+        let [speaker, _] = level_db(&mut engine, FS, 200.0);
+        controls.set_output(OutputKind::Headphone, None);
+        controls.set(&preset, true);
+        let [headphone, _] = level_db(&mut engine, FS, 200.0);
+        assert!(
+            speaker.abs() < 0.1 && headphone < -4.0,
+            "{speaker} {headphone}"
+        );
+    }
+
+    #[test]
+    fn modes_and_calibration_change_without_clicks() {
+        let kernel = Arc::new(calibration::kernel(48_000));
+        let (mut controls, mut engine) = create();
+        let mut output = Vec::new();
+        for block in 0..600 {
+            let mode = &studio::modes()[(block / 7) % studio::modes().len()];
+            let mut preset = Preset::default();
+            preset.effects.studio = studio::Settings::new(&mode.name);
+            // As fast as a wildly dragged slider
+            preset.effects.studio.bass = Some((block % 5) as f64 / 4.0);
+            let is_speaker = (block / 20) % 2 == 0;
+            let (kind, calibration) = if is_speaker {
+                (OutputKind::Speaker, Some(Arc::clone(&kernel)))
+            } else {
+                (OutputKind::Headphone, None)
+            };
+            controls.set_output(kind, calibration);
+            controls.set(&preset, true);
+            output.extend(run(&mut engine, &sine(100.0, 0.1, block * 480, 480)));
+        }
+        let roughness = output
+            .windows(3)
+            .skip(200)
+            .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+            .fold(0.0, f32::max);
+        assert!(roughness < 0.003, "{roughness}");
+    }
+
+    /// Nothing has run through the calibration before, and its peak comes 5 ms late.
+    #[test]
+    fn the_calibration_sets_in_without_a_click() {
+        let kernel = Arc::new(calibration::kernel(48_000));
+        let (mut controls, mut engine) = create();
+        let mut output = Vec::new();
+        for block in 0..200 {
+            let calibration = (block / 10 % 2 == 1).then(|| Arc::clone(&kernel));
+            controls.set_output(OutputKind::Speaker, calibration);
+            controls.set(&Preset::default(), true);
+            output.extend(run(&mut engine, &sine(100.0, 0.25, block * 480, 480)));
+        }
+        let roughness = output
+            .windows(3)
+            .skip(200)
+            .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+            .fold(0.0, f32::max);
+        assert!(roughness < 0.001, "{roughness}");
+    }
+
+    #[test]
+    fn every_mode_stays_below_the_ceiling() {
+        for mode in studio::modes() {
+            for kind in [OutputKind::Speaker, OutputKind::Headphone] {
+                let (mut controls, mut engine) = create();
+                let mut preset = Preset::default();
+                preset.effects.studio = studio::Settings::new(&mode.name);
+                controls.set_output(kind, Some(Arc::new(calibration::kernel(48_000))));
+                controls.set(&preset, true);
+                let mut loud = sine(60.0, 0.6, 0, 48_000);
+                for (x, y) in loud.iter_mut().zip(sine(8000.0, 0.4, 0, 48_000)) {
+                    *x += y;
+                }
+                // Until the mode applies, the sound is bypassed.
+                for block in loud.chunks(480).take(20) {
+                    run(&mut engine, block);
+                }
+                let level = peak(&run(&mut engine, &loud));
+                assert!(level <= db_to_gain(-0.5), "{}: {level}", mode.name);
+            }
         }
     }
 }

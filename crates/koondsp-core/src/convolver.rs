@@ -232,14 +232,13 @@ impl Voice {
         }
     }
 
-    fn start(&mut self, kernel: Option<Arc<Kernel>>, has_history: bool) {
-        let needs_history = kernel.as_ref().is_some_and(|k| k.partitions > 1);
-        self.kernel = kernel;
-        self.readiness = if has_history && needs_history {
+    fn start(&mut self, kernel: Option<Arc<Kernel>>, needs_history: bool) {
+        self.readiness = if needs_history && kernel.is_some() {
             Readiness::Waiting
         } else {
             Readiness::Ready
         };
+        self.kernel = kernel;
         for tail in &mut self.tail {
             tail.fill(0.0);
         }
@@ -400,9 +399,12 @@ impl Convolver {
 
     /// Starts to prepare another kernel. Until it is ready, [`Self::process`] returns nothing
     /// useful for it.
+    ///
+    /// That takes up to two blocks, even if nothing was running before. A response that starts
+    /// with silence, like that of a linear-phase filter, would otherwise set in with a jump once
+    /// its peak reaches the first sample that the convolver has heard.
     pub fn prepare(&mut self, kernel: Option<Arc<Kernel>>) {
-        let has_history = self.is_running();
-        self.next.start(kernel, has_history);
+        self.next.start(kernel, true);
         self.is_switching = true;
     }
 

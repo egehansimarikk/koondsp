@@ -11,7 +11,7 @@
 //!    a frame leaves the delay line is at most the gain that frame needs, and so is the result.
 
 /// Highest sample value the limiter lets through, in dBFS.
-pub const CEILING_DB: f64 = -0.1;
+pub const CEILING_DB: f64 = -0.5;
 
 const KNEE_DB: f64 = 1.0;
 const LOOKAHEAD_SECONDS: f64 = 0.0015;
@@ -209,7 +209,7 @@ mod tests {
         let delay = limiter.latency();
         assert_eq!(delay, 71);
         let input: Vec<f64> = noise(10_000)
-            .map(|x| f64::from((x * 0.93) as f32))
+            .map(|x| f64::from((x * 0.89) as f32))
             .collect();
         let output: Vec<f32> = input
             .iter()

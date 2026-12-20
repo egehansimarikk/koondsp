@@ -27,9 +27,9 @@ use koondsp_core::{
         POINTS_PER_OCTAVE, auto_preamp_db, chain_response_db, log_grid, sections_response_db,
         standard_grid,
     },
-    reverb, tube,
+    reverb, studio, tube,
 };
-use koondsp_ipc::{AudioStatus, ErrorKind, Health, Request, ScriptMetadata, State};
+use koondsp_ipc::{AudioStatus, ErrorKind, Health, OutputKind, Request, ScriptMetadata, State};
 use koondsp_liveprog::{self as liveprog, builtin};
 use slint::{
     CloseRequestResponse, ComponentHandle, Global, Model as _, ModelRc, SharedString, VecModel,
@@ -434,6 +434,7 @@ impl App {
         app.connect_dynamics(&backend);
         app.connect_reverb(&backend);
         app.connect_scripts(&backend);
+        app.connect_studio(&backend);
         app.connect_profiles(&backend);
         app.connect_plot(&backend);
         app.connect_autoeq(&backend);
@@ -1017,6 +1018,24 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Sound modes, and the calibration, which belongs to the output instead of the sound.
+    fn connect_studio(self: &Rc<Self>, backend: &Backend<'_>) {
+        backend.on_select_studio_mode(self.edit(|m, i: i32| {
+            if let Some(mode) = entry(studio::modes(), i) {
+                m.effects.studio = studio::Settings::new(&mode.name);
+            }
+        }));
+        let set = |change: fn(&mut studio::Settings, Option<f64>)| {
+            self.edit(move |m, v| change(&mut m.effects.studio, Some(share(v))))
+        };
+        backend.on_set_studio_surround(set(|s, v| s.surround = v));
+        backend.on_set_studio_crystalizer(set(|s, v| s.crystalizer = v));
+        backend.on_set_studio_bass(set(|s, v| s.bass = v));
+        backend.on_set_studio_smart_volume(set(|s, v| s.smart_volume = v));
+        let app = Rc::clone(self);
+        backend.on_set_calibration(move |enabled| app.send(Request::SetCalibration { enabled }));
     }
 
     /// The daemon copies the file and turns the convolver on.
@@ -1712,6 +1731,7 @@ impl App {
         let scripts_changed = m.daemon.scripts != state.scripts;
         let script_changed = m.daemon.script != state.script
             || m.daemon.preset.effects.liveprog != state.preset.effects.liveprog;
+        let kind_changed = m.daemon.output_kind != state.output_kind;
         m.daemon = state;
         let state = &m.daemon;
         if profiles_changed {
@@ -1756,7 +1776,13 @@ impl App {
         backend.set_active_device(active.map(|d| d.label.as_str()).unwrap_or_default().into());
         backend.set_active_device_assigned(active.is_some_and(|d| d.profile.is_some()));
 
-        let mut needs_refresh = impulses_changed || scripts_changed || script_changed;
+        let calibration = state.calibration;
+        backend.set_calibration_available(calibration.is_some());
+        backend.set_calibration_enabled(calibration.is_some_and(|c| c.enabled));
+        backend.set_calibration_suitable(calibration.is_some_and(|c| c.is_suitable));
+
+        let mut needs_refresh =
+            impulses_changed || scripts_changed || script_changed || kind_changed;
         if adopt_sound {
             needs_refresh |= m.enabled != m.daemon.enabled;
             m.enabled = m.daemon.enabled;
@@ -1814,6 +1840,7 @@ impl App {
             show_profile_names(&backend, &m);
             show_current_profile(&backend, &m);
             show_script_names(&backend, &m);
+            show_mode_names(&backend, &m);
             self.refresh_script(&backend, &m);
         }
         self.refresh_tray();
@@ -2046,6 +2073,23 @@ fn show_script_names(backend: &Backend<'_>, m: &Model) {
     backend.set_own_script_count(m.daemon.scripts.len() as i32);
 }
 
+fn show_mode_names(backend: &Backend<'_>, m: &Model) {
+    let language = m.settings.language.code();
+    let names = studio::modes().iter().map(|mode| mode.label(language));
+    let names: Vec<SharedString> = names.map(Into::into).collect();
+    backend.set_studio_modes(names.as_slice().into());
+    show_current_mode(backend, m);
+}
+
+fn show_current_mode(backend: &Backend<'_>, m: &Model) {
+    let modes = studio::modes();
+    let index = modes.iter().position(|p| p.name == m.effects.studio.mode);
+    let language = m.settings.language.code();
+    let name = index.map_or("", |i| modes[i].label(language));
+    backend.set_studio_mode(index.map_or(-1, |i| i as i32));
+    backend.set_studio_mode_name(name.into());
+}
+
 /// File name of a script, given its name in the collection or the id of a built-in one.
 fn script_name(script: &str) -> SharedString {
     let name = match builtin::find(script) {
@@ -2088,8 +2132,17 @@ fn refresh_effects(backend: &Backend<'_>, m: &Model) {
         reverb,
         liveprog: _,
         compressor,
+        studio,
     } = &m.effects;
     let percent = |share: f64| (share * 100.0) as f32;
+    show_current_mode(backend, m);
+    let output = m.daemon.output_kind;
+    let amounts = studio.amounts(output);
+    backend.set_studio_headphones(output == OutputKind::Headphone);
+    backend.set_studio_surround(percent(amounts.surround));
+    backend.set_studio_crystalizer(percent(amounts.crystalizer));
+    backend.set_studio_bass(percent(amounts.bass));
+    backend.set_studio_smart_volume(percent(amounts.smart_volume));
     backend.set_bass_enabled(bass.enabled);
     backend.set_bass_freq(bass.freq as f32);
     backend.set_bass_gain(bass.gain_db as f32);
@@ -2547,6 +2600,7 @@ mod tests {
             app.connect_dynamics(&backend);
             app.connect_reverb(&backend);
             app.connect_scripts(&backend);
+            app.connect_studio(&backend);
             app.connect_profiles(&backend);
             let device = |id: &str, active, profile: Option<&str>| koondsp_ipc::Device {
                 id: id.into(),
@@ -2571,6 +2625,11 @@ mod tests {
                 impulse: None,
                 scripts: vec!["Echo".into()],
                 script: None,
+                output_kind: OutputKind::Headphone,
+                calibration: Some(koondsp_ipc::Calibration {
+                    enabled: false,
+                    is_suitable: false,
+                }),
             };
             let mut this = Self {
                 ui,
@@ -2979,6 +3038,104 @@ mod tests {
             path: "/tmp/a.wav".into(),
         };
         assert_eq!(t.request(), import);
+    }
+
+    #[test]
+    fn modes_set_the_sliders_which_can_then_be_moved() {
+        let mut t = Connected::new();
+        let sent = |t: &Connected| match t.request() {
+            Request::SetPreset { preset } => preset.effects.studio,
+            other => panic!("{other:?}"),
+        };
+        let shown = |t: &Connected| {
+            let b = t.backend();
+            [
+                b.get_studio_surround(),
+                b.get_studio_crystalizer(),
+                b.get_studio_bass(),
+                b.get_studio_smart_volume(),
+            ]
+            .map(f32::round)
+        };
+        let index = |t: &Connected, name: &str| {
+            let names = t.backend().get_studio_modes();
+            names.iter().position(|n| n == name).unwrap() as i32
+        };
+        assert_eq!((t.backend().get_studio_mode(), shown(&t)), (0, [0.0; 4]));
+
+        let music = index(&t, "Music");
+        t.backend().invoke_select_studio_mode(music);
+        assert_eq!(sent(&t), studio::Settings::new("Music"));
+        assert_eq!(shown(&t), [80.0, 50.0, 40.0, 60.0]);
+        assert_eq!(t.backend().get_studio_mode_name(), "Music");
+        t.backend().invoke_set_studio_bass(65.0);
+        let changed = sent(&t);
+        assert_eq!((changed.bass, changed.surround), (Some(0.65), None));
+        assert_eq!(shown(&t), [80.0, 50.0, 65.0, 60.0]);
+        // Choosing it again undoes that.
+        t.backend().invoke_select_studio_mode(music);
+        assert_eq!(sent(&t).bass, None);
+
+        // The output changes, and with it the values.
+        let fps = index(&t, "FPS");
+        t.backend().invoke_select_studio_mode(fps);
+        assert_eq!(shown(&t), [25.0, 0.0, 0.0, 0.0]);
+        t.state.preset = t.app.model.borrow().preset();
+        t.state.output_kind = OutputKind::Speaker;
+        t.report(4);
+        assert_eq!(shown(&t), [55.0, 40.0, 0.0, 0.0]);
+        assert!(!t.backend().get_studio_headphones());
+    }
+
+    #[test]
+    fn the_calibration_is_shown_and_requested() {
+        use i_slint_backend_testing::AccessibleRole::Switch;
+        let mut t = Connected::new();
+        let size = slint::LogicalSize::new(1180.0, 800.0);
+        t.ui.window().set_size(size);
+        t.ui.set_page(8);
+        let press = |t: &Connected| {
+            ElementHandle::find_by_accessible_label(&t.ui, "Speaker FIR Calibration")
+                .find(|e| e.accessible_role() == Some(Switch))
+                .unwrap()
+                .invoke_accessible_default_action();
+        };
+        assert!(!t.backend().get_calibration_enabled());
+        press(&t);
+        assert_eq!(t.request(), Request::SetCalibration { enabled: true });
+        t.state.calibration = Some(koondsp_ipc::Calibration {
+            enabled: true,
+            is_suitable: true,
+        });
+        t.report(1);
+        assert!(t.backend().get_calibration_enabled() && t.backend().get_calibration_suitable());
+        press(&t);
+        assert_eq!(t.request(), Request::SetCalibration { enabled: false });
+
+        // Other hardware shows nothing of it, but has all the modes.
+        let count = |label| ElementHandle::find_by_accessible_label(&t.ui, label).count();
+        assert!(count("T7 V26.2 Tuning Detected") > 0);
+        t.state.calibration = None;
+        t.report(2);
+        for page in [8, 0] {
+            t.ui.set_page(page);
+            let count = |label| ElementHandle::find_by_accessible_label(&t.ui, label).count();
+            assert_eq!(count("T7 V26.2 Tuning Detected"), 0);
+            assert_eq!(count("Speaker FIR Calibration"), 0);
+        }
+        t.ui.set_page(8);
+        let count = |label| ElementHandle::find_by_accessible_label(&t.ui, label).count();
+        assert!(count("Scout Mode") > 0 && count("Surround") > 0);
+    }
+
+    #[test]
+    fn mode_names_follow_the_language() {
+        let (ui, _app) = start(Language::English);
+        let backend = Backend::get(&ui);
+        let name = |i| backend.get_studio_modes().row_data(i).unwrap();
+        assert_eq!((name(2).as_str(), name(4).as_str()), ("Music", "FPS"));
+        backend.invoke_set_language(1);
+        assert_eq!((name(2).as_str(), name(4).as_str()), ("Müzik", "FPS"));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use koondsp_liveprog::MAX_PARAMS;
 use serde::{Deserialize, Serialize};
 
-use crate::{bass, compressor, crossfeed, ddc, graphic::GraphicEq, reverb, stereo, tube};
+use crate::{bass, compressor, crossfeed, ddc, graphic::GraphicEq, reverb, stereo, studio, tube};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +21,7 @@ pub struct Effects {
     pub reverb: reverb::Settings,
     pub liveprog: Liveprog,
     pub compressor: compressor::Settings,
+    pub studio: studio::Settings,
 }
 
 /// Settings of the convolver. See [`crate::convolver`] for the convolution itself.
@@ -62,6 +63,7 @@ impl Effects {
             && self.liveprog.values.len() <= MAX_PARAMS
             && self.liveprog.values.values().all(|v| v.is_finite())
             && self.compressor.is_valid()
+            && self.studio.is_valid()
     }
 
     #[must_use]

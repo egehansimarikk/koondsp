@@ -116,6 +116,17 @@ impl Impulse {
         self.channels[0].len() as f64 / f64::from(self.sample_rate)
     }
 
+    /// Makes the response louder or quieter.
+    #[must_use]
+    pub fn scaled(&self, gain: f64) -> Self {
+        let scaled = |x: &f32| (f64::from(*x) * gain) as f32;
+        let channels = self.channels.iter();
+        Self {
+            sample_rate: self.sample_rate,
+            channels: channels.map(|c| c.iter().map(scaled).collect()).collect(),
+        }
+    }
+
     /// Converts the response to another rate without changing its frequency response.
     ///
     /// A band-limited response that starts with a sharp peak begins to swing shortly before it.

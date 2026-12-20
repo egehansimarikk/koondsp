@@ -6,6 +6,7 @@
 
 pub mod bass;
 pub mod biquad;
+pub mod calibration;
 pub mod compressor;
 pub mod convolver;
 pub mod crossfeed;
@@ -24,6 +25,7 @@ pub mod response;
 pub mod reverb;
 pub mod script;
 pub mod stereo;
+pub mod studio;
 pub mod tube;
 
 pub use biquad::{Biquad, Coefficients, Filter, FilterKind};
