@@ -68,6 +68,8 @@
 - **Material 3 interface** in English and Turkish, with five themes and custom accent colors that
   change without a restart.
 
+![Studio Modes page with the modes, four effect sliders and the speaker calibration switch](assets/screenshots/studio-modes.png)
+
 ![AutoEQ with a measured, target and predicted frequency response](assets/screenshots/autoeq.png)
 
 ![Liveprog page with a list of scripts and the parameters of one of them](assets/screenshots/liveprog.png)
