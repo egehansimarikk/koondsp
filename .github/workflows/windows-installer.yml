@@ -1,0 +1,47 @@
+# Builds the installer for Windows. The release workflow uses it, too.
+name: Windows installer
+
+on:
+  push:
+    branches: ["feat/windows-native-apo"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p koondsp-ui -p koondsp-apo
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress --yes
+      - name: Build the installer
+        env:
+          # Otherwise the shell takes the option for a path.
+          MSYS_NO_PATHCONV: "1"
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DVersion=$version" packaging/windows/koondsp.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KoonDSP-Setup
+          path: dist/KoonDSP-Setup.exe
+          if-no-files-found: error

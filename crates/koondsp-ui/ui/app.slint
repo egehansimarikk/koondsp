@@ -2,7 +2,8 @@
 
 import { ScrollView, Palette } from "std-widgets.slint";
 import { Theme, Scheme } from "theme.slint";
-import { Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts, UpdateProblem, UpdateStatus } from "backend.slint";
+import { Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, SetupDevice, TrayTexts, UpdateProblem, UpdateStatus } from "backend.slint";
+import { SetupCard } from "setup.slint";
 import { UpdateCard } from "updates.slint";
 import { Button, ButtonStyle, Card, Chip, Dropdown, IconButton, Label, Meter, NavItem, Segmented, SliderRow, Switch } from "widgets.slint";
 import { ResponsePlot } from "plot.slint";
@@ -12,7 +13,7 @@ import { LiveprogPage } from "liveprog.slint";
 import { OverviewPage } from "overview.slint";
 import { StudioPage } from "studio.slint";
 
-export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, TrayTexts, UpdateProblem, UpdateStatus }
+export { Theme, Scheme, Backend, Band, Device, Dialog, GraphicBand, Impulse, InstallKind, Level, Tick, Readout, Notice, ScriptParam, ScriptProblem, SetupDevice, TrayTexts, UpdateProblem, UpdateStatus }
 
 // Factory presets, each one click away. Scrolls sideways if there is not enough room.
 component PresetStrip inherits HorizontalLayout {
@@ -209,6 +210,8 @@ component DialogLayer inherits Rectangle {
                         : Backend.dialog == Dialog.delete ? @tr("Delete profile?")
                         : Backend.dialog == Dialog.delete-impulse ? @tr("Delete impulse response?")
                         : Backend.dialog == Dialog.delete-script ? @tr("Delete script?")
+                        : Backend.dialog == Dialog.allow-unsigned ? @tr("Allow unsigned effects?")
+                        : Backend.dialog == Dialog.replace-effect ? @tr("Replace the existing effect?")
                         : @tr("Discard changes?");
                     font-size: Theme.headline;
                 }
@@ -219,6 +222,10 @@ component DialogLayer inherits Rectangle {
                         ? @tr("“{}” is removed for good. Profiles that use it will play without it.", Backend.impulse-name)
                         : Backend.dialog == Dialog.delete-script
                         ? @tr("“{}” is removed for good. Profiles that use it will play without it.", Backend.script-name)
+                        : Backend.dialog == Dialog.allow-unsigned
+                        ? @tr("Microsoft has not signed this engine, so Windows only loads it with the protection of its audio service turned off. This holds for the whole computer: any program with administrator rights can then place code there, and some copy-protected media may refuse to play. “Undo everything” turns the protection on again.")
+                        : Backend.dialog == Dialog.replace-effect
+                        ? @tr("This output already has an effect of its manufacturer where the engine has to go. It will not play until you choose “Undo”.")
                         : @tr("The current settings are not saved in a profile and would be lost.");
                     color: Theme.scheme.on-surface-variant;
                     wrap: word-wrap;
@@ -266,6 +273,7 @@ component DialogLayer inherits Rectangle {
                     Button {
                         text: Backend.dialog == Dialog.delete || Backend.dialog == Dialog.delete-impulse || Backend.dialog == Dialog.delete-script ? @tr("Delete")
                             : Backend.dialog == Dialog.discard ? @tr("Discard")
+                            : Backend.dialog == Dialog.allow-unsigned ? @tr("Allow")
                             : Backend.dialog == Dialog.rename ? @tr("Rename")
                             : root.taken ? @tr("Replace")
                             : @tr("Save");
@@ -667,6 +675,7 @@ component SettingsPage inherits ScrollView {
     VerticalLayout {
         alignment: start;
         spacing: 16px;
+        if Backend.on-windows: SetupCard { }
         Card {
             VerticalLayout {
                 padding: 20px;
@@ -798,9 +807,15 @@ component SettingsPage inherits ScrollView {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 6px;
-                    Label { text: @tr("Start background engine on login"); font-size: Theme.title; font-weight: 600; }
                     Label {
-                        text: @tr("Your sound is then processed without opening this window first.");
+                        text: Backend.on-windows ? @tr("Start with Windows") : @tr("Start background engine on login");
+                        font-size: Theme.title;
+                        font-weight: 600;
+                    }
+                    Label {
+                        text: Backend.on-windows
+                            ? @tr("Waits in the tray and switches profiles with the output. The sound is processed either way.")
+                            : @tr("Your sound is then processed without opening this window first.");
                         color: Theme.scheme.on-surface-variant;
                     }
                     HorizontalLayout {
@@ -818,6 +833,7 @@ component SettingsPage inherits ScrollView {
                         Label {
                             text: !Backend.daemon-connected ? @tr("Not running. Changes are not saved.")
                                 : Backend.daemon-has-audio ? @tr("Running, version {}.", Backend.daemon-version)
+                                : Backend.on-windows ? @tr("The output in use is not processed.")
                                 : @tr("Running, version {}, but PipeWire is not available.", Backend.daemon-version);
                             color: Theme.scheme.on-surface-variant;
                             accessible-live-region: polite;
@@ -839,7 +855,7 @@ component SettingsPage inherits ScrollView {
                 VerticalLayout {
                     alignment: center;
                     Switch {
-                        label: @tr("Start background engine on login");
+                        label: Backend.on-windows ? @tr("Start with Windows") : @tr("Start background engine on login");
                         checked: Backend.autostart;
                         enabled: Backend.autostart-ready;
                         toggled(on) => { Backend.set-autostart(on); }
@@ -952,6 +968,11 @@ component Snackbar inherits Rectangle {
         : Backend.notice == Notice.profile-missing ? @tr("This profile or device no longer exists.")
         : Backend.notice == Notice.service-error ? @tr("The background engine reports: {}", Backend.notice-detail)
         : Backend.notice == Notice.autostart-failed ? @tr("Cannot change the start on login: {}", Backend.notice-detail)
+        : Backend.notice == Notice.setup-done ? @tr("Set up. Windows has loaded the engine.")
+        : Backend.notice == Notice.setup-restored ? @tr("The settings of Windows are as they were before.")
+        : Backend.notice == Notice.setup-not-loaded ? @tr("Set up, but Windows has not loaded the engine. Restart the computer.")
+        : Backend.notice == Notice.setup-rolled-back ? @tr("The output did not play any more, so everything was undone.")
+        : Backend.notice == Notice.setup-failed ? @tr("Windows could not be changed: {}", Backend.notice-detail)
         : "";
 
     in property <length> available-width;
@@ -997,6 +1018,8 @@ export component AppWindow inherits Window {
     min-width: 1020px;
     min-height: 684px;
     background: Theme.scheme.surface;
+
+    property <bool> can-set-up: Backend.on-windows && Backend.daemon-connected && !Backend.daemon-has-audio && root.page != 9;
 
     property <bool> dark: Theme.dark;
     function sync-palette() {
@@ -1077,10 +1100,18 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+                if root.can-set-up: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Set up this output…");
+                        clicked => { root.page = 9; }
+                    }
+                }
                 Label {
-                    visible: !Backend.daemon-has-audio;
-                    width: Backend.daemon-has-audio ? 0px : self.preferred-width;
-                    text: Backend.daemon-connected ? @tr("PipeWire is not available") : @tr("Background engine not running");
+                    visible: !Backend.daemon-has-audio && !root.can-set-up;
+                    width: self.visible ? self.preferred-width : 0px;
+                    text: Backend.daemon-connected && Backend.on-windows ? @tr("This output is not processed")
+                        : Backend.daemon-connected ? @tr("PipeWire is not available") : @tr("Background engine not running");
                     color: Theme.scheme.error;
                     font-size: 13px;
                 }

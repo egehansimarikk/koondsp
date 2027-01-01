@@ -48,7 +48,9 @@ use pipewire::{
     stream::{Stream, StreamFlags, StreamListener, StreamRc},
 };
 
-use crate::{health::Monitor, lock, session::Session};
+use koondsp_daemon::{health::Monitor, session::Session};
+
+use crate::service::lock;
 use devices::Devices;
 
 const SINK_NAME: &str = "koondsp";

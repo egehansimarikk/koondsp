@@ -93,9 +93,14 @@ export enum Notice {
     profile-missing,
     service-error,
     autostart-failed,
+    setup-done,
+    setup-restored,
+    setup-not-loaded,
+    setup-rolled-back,
+    setup-failed,
 }
 
-export enum Dialog { none, save-as, rename, delete, discard, delete-impulse, delete-script }
+export enum Dialog { none, save-as, rename, delete, discard, delete-impulse, delete-script, allow-unsigned, replace-effect }
 
 // Input or output level in dBFS, left and right.
 export struct Level {
@@ -114,7 +119,19 @@ export struct Device {
     profile: int,
 }
 
-export enum InstallKind { unknown, deb, rpm, app-image, archive, flatpak }
+// Output for which the audio service of Windows can load the engine
+export struct SetupDevice {
+    label: string,
+    active: bool,
+    // Whether the engine is among the effects of the output
+    attached: bool,
+    // Whether audio enhancements are turned off in Windows, so that it is left out
+    disabled: bool,
+    // In kHz, or 0 if the engine has not been loaded since Windows was started
+    rate: float,
+}
+
+export enum InstallKind { unknown, deb, rpm, app-image, archive, flatpak, windows-setup }
 
 export enum UpdateStatus { idle, checking, latest, available, downloading, installing, installed, failed }
 
@@ -429,6 +446,20 @@ export global Backend {
     // Whether that is known and can be changed now
     in property <bool> autostart-ready;
     callback set-autostart(enabled: bool);
+
+    // The engine in the audio service of Windows
+    in property <bool> on-windows;
+    in property <[SetupDevice]> setup-devices;
+    // Whether the audio service accepts libraries that Microsoft has not signed
+    in property <bool> setup-unprotected;
+    in property <bool> setup-busy;
+    in property <bool> setup-can-uninstall;
+    callback setup-attach(index: int);
+    // An index of -1 means all outputs.
+    callback setup-restore(index: int);
+    // The user has agreed to what this dialog asks.
+    callback setup-confirmed(dialog: Dialog);
+    callback uninstall();
 
     // Updates
     in property <InstallKind> install-kind;

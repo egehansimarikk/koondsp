@@ -8,13 +8,14 @@ use std::{
     time::Duration,
 };
 
+use koondsp_daemon::session::Session;
 use koondsp_ipc::{
     ErrorKind, Request, Response, read_message,
     transport::{Listener, Stream},
     write_message,
 };
 
-use crate::{lock, session::Session, store::StoreError};
+use crate::service::lock;
 
 /// Accepts clients until the process ends.
 pub fn serve(listener: &Listener, session: &Arc<Mutex<Session>>) {
@@ -42,7 +43,7 @@ fn handle_client(stream: Stream, session: &Mutex<Session>) -> io::Result<()> {
     let result = converse(stream, session, &mut is_comparing);
     // Nobody would know why the sound stays unprocessed.
     if is_comparing {
-        let _ = lock(session).respond(Request::SetCompare { enabled: false });
+        lock(session).answer(Request::SetCompare { enabled: false });
     }
     result
 }
@@ -57,9 +58,7 @@ fn converse(stream: Stream, session: &Mutex<Session>, is_comparing: &mut bool) -
                 if let Request::SetCompare { enabled } = request {
                     *is_comparing = enabled;
                 }
-                let response = lock(session)
-                    .respond(request)
-                    .unwrap_or_else(|e| error_response(&e));
+                let response = lock(session).answer(request);
                 write_message(&mut writer, &response)?;
             }
             Ok(None) => return Ok(()),
@@ -76,25 +75,11 @@ fn converse(stream: Stream, session: &Mutex<Session>, is_comparing: &mut bool) -
     }
 }
 
-fn error_response(error: &StoreError) -> Response {
-    Response::Error {
-        kind: match error {
-            StoreError::InvalidName(_) => ErrorKind::InvalidName,
-            StoreError::NameTaken(_) => ErrorKind::NameTaken,
-            StoreError::NotFound(_) => ErrorKind::NotFound,
-            StoreError::Impulse(_) => ErrorKind::InvalidImpulse,
-            StoreError::NoScript => ErrorKind::InvalidScript,
-            _ => ErrorKind::Other,
-        },
-        message: error.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Store;
     use koondsp_core::Preset;
+    use koondsp_daemon::store::Store;
     use koondsp_ipc::{Client, Request, transport::listen};
 
     #[test]

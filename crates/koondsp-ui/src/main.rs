@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Desktop interface of Kōon DSP.
 
+// Without it, Windows opens a console next to the window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
+#[cfg(unix)]
 mod autostart;
 mod daemon;
+#[cfg(unix)]
 mod engine;
 mod graphic;
+#[cfg(unix)]
 mod instance;
 mod meter;
 mod plot;
@@ -15,6 +21,9 @@ mod snapshot;
 mod theme;
 mod tray;
 mod update;
+#[cfg(windows)]
+mod windows;
+mod workspace;
 
 // Generated code is exempt from the lints of this workspace.
 #[allow(unsafe_code, clippy::all)]
@@ -22,19 +31,26 @@ mod generated {
     slint::include_modules!();
 }
 use generated::*;
+#[cfg(windows)]
+use windows::autostart;
 
+use std::{env, error::Error};
+#[cfg(unix)]
 use std::{
-    env,
-    error::Error,
     os::unix::process::CommandExt,
     process::Command,
     sync::{Arc, mpsc},
     thread,
 };
 
+#[cfg(unix)]
 use slint::ComponentHandle;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    #[cfg(windows)]
+    if let Some(code) = windows::run_task() {
+        std::process::exit(code);
+    }
     // Read now: once an update has replaced the file, the system reports another path.
     let program = env::current_exe()?;
     let mut args = env::args().skip(1);
@@ -53,9 +69,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             let dir = args.next().ok_or("--snapshots needs a directory")?;
             return snapshot::write_all(dir.as_ref());
         }
+        #[cfg(windows)]
+        Some(windows::BACKGROUND) => return windows::run(program, true),
         Some(other) => return Err(format!("unknown argument \"{other}\"").into()),
     }
 
+    #[cfg(windows)]
+    return windows::run(program, false);
+    #[cfg(unix)]
+    run(program)
+}
+
+#[cfg(unix)]
+fn run(program: std::path::PathBuf) -> Result<(), Box<dyn Error>> {
     let (commands, received) = async_channel::unbounded();
     if let Some(socket) = koondsp_ipc::socket_path() {
         match instance::claim(&socket.with_file_name("ui.sock"), commands.clone()) {
@@ -88,7 +114,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let app = app::App::start(
         &ui,
         settings,
-        Some(daemon::Link::start(koondsp_ipc::socket_path())),
+        Some(daemon::Link::start(daemon::listening_at(
+            koondsp_ipc::socket_path(),
+        ))),
     );
     app.attach_tray(tray::start(commands), received);
     let is_child = engine.as_ref().map(engine::Engine::status);
@@ -97,6 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.show()?;
     // Goes on while the window is hidden.
     slint::run_event_loop_until_quit()?;
+    app.finish();
     if app.wants_restart() {
         // Ends an engine of ours, so that the new interface starts the new one.
         drop(engine);
@@ -108,6 +137,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Runs [`autostart::Autostart::set_up`] in the background. Drops `ready` once the engine may be
 /// started.
+#[cfg(unix)]
 fn set_up_autostart(
     autostart: Arc<autostart::Autostart>,
     settings: &settings::Settings,

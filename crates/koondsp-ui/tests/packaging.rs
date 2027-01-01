@@ -75,6 +75,25 @@ fn releases_contain_a_debian_package_that_the_updater_can_find() {
 }
 
 #[test]
+fn releases_contain_the_installer_for_windows() {
+    const RELEASE: &str = include_str!("../../../.github/workflows/release.yml");
+    const INSTALLER: &str = include_str!("../../../.github/workflows/windows-installer.yml");
+    const SCRIPT: &str = include_str!("../../../packaging/windows/koondsp.iss");
+    assert!(RELEASE.contains("uses: ./.github/workflows/windows-installer.yml"));
+    assert!(settings(RELEASE).any(|l| l == "needs: windows"));
+    assert!(settings(INSTALLER).any(|l| l == "workflow_call:"));
+    // The updater looks for this name.
+    assert!(SCRIPT.contains("OutputBaseFilename=KoonDSP-Setup"));
+    assert!(settings(INSTALLER).any(|l| l == "path: dist/KoonDSP-Setup.exe"));
+    for workflow in [RELEASE, INSTALLER] {
+        assert!(settings(workflow).any(|l| l == "name: KoonDSP-Setup"));
+    }
+    // Its checksum is listed with those of the other files.
+    let fetched = RELEASE.find("actions/download-artifact").unwrap();
+    assert!(fetched < RELEASE.find("sha256sum -- * > SHA256SUMS").unwrap());
+}
+
+#[test]
 fn the_debian_package_is_laid_out_like_the_others_and_enables_the_service() {
     const BUILD: &str = include_str!("../../../scripts/build-deb.sh");
     const POSTINST: &str = include_str!("../../../packaging/debian/postinst");

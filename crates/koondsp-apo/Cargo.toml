@@ -1,0 +1,36 @@
+[package]
+name = "koondsp-apo"
+description = "Kōon DSP as an audio processing object of Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+# Empty on other systems, so that the whole workspace builds there.
+[lib]
+name = "koondsp_apo"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(windows)'.dependencies]
+koondsp-bridge.workspace = true
+koondsp-core.workspace = true
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio_Apo",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# The macros of `windows` refer to it by name.
+windows-core = "0.62"
+
+[target.'cfg(windows)'.dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

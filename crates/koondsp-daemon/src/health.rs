@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use koondsp_bridge::live::Live;
 use koondsp_ipc::Health;
 
 /// Weight of the newest cycle in the average load.
@@ -49,7 +50,7 @@ impl Monitor {
     }
 }
 
-/// Turns the counters of a [`Monitor`] into a [`Health`] report.
+/// Turns the counters of a [`Monitor`], or of an engine in another process, into a [`Health`] report.
 #[derive(Debug, Default)]
 pub struct Reader {
     cycles: u32,
@@ -59,22 +60,39 @@ pub struct Reader {
 
 impl Reader {
     pub fn read(&mut self, monitor: &Monitor) -> Health {
-        let cycles = monitor.cycles.load(Relaxed);
+        let report = Health {
+            sample_rate: monitor.sample_rate.load(Relaxed),
+            quantum: monitor.quantum.load(Relaxed),
+            load: f32::from_bits(monitor.load.load(Relaxed)),
+            dropouts: monitor.dropouts.load(Relaxed),
+            is_active: false,
+        };
+        self.judge(monitor.cycles.load(Relaxed), report)
+    }
+
+    pub fn read_remote(&mut self, live: &Live) -> Health {
+        let cycles = live.cycles();
+        let report = Health {
+            sample_rate: cycles.sample_rate,
+            quantum: cycles.frames,
+            load: cycles.load,
+            dropouts: cycles.late,
+            is_active: false,
+        };
+        self.judge(cycles.count, report)
+    }
+
+    /// Without cycles, nothing is playing, and the load is that of the past.
+    fn judge(&mut self, cycles: u32, report: Health) -> Health {
         if cycles != self.cycles {
             self.cycles = cycles;
             self.active_at = Some(Instant::now());
         }
         let is_active = self.active_at.is_some_and(|at| at.elapsed() < IDLE_AFTER);
         Health {
-            sample_rate: monitor.sample_rate.load(Relaxed),
-            quantum: monitor.quantum.load(Relaxed),
-            load: if is_active {
-                f32::from_bits(monitor.load.load(Relaxed))
-            } else {
-                0.0
-            },
-            dropouts: monitor.dropouts.load(Relaxed),
+            load: if is_active { report.load } else { 0.0 },
             is_active,
+            ..report
         }
     }
 }
