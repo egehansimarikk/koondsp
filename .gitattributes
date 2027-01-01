@@ -1,0 +1,2 @@
+# Files that are part of the program must be the same when it is built on Windows.
+* text=auto eol=lf

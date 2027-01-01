@@ -14,18 +14,14 @@ use std::{
 };
 
 use koondsp_core::{
-    DEFAULT_SAMPLE_RATE, Preset, calibration,
-    convolver::Kernel,
+    Preset,
     effects::Liveprog,
-    engine::{self, Controls, Engine},
-    impulse::Impulse,
-    script::Instance,
+    engine::Engine,
+    player::{Player, Sound},
 };
 use koondsp_ipc::{
-    AudioStatus, Calibration, Device, Health, Meters, OutputKind, Request, Response, ScriptError,
-    State,
+    AudioStatus, Calibration, Device, Health, Meters, OutputKind, Request, Response, State,
 };
-use koondsp_liveprog::{ErrorKind, Program, Values};
 
 use crate::{
     health::{self, Monitor},
@@ -47,86 +43,6 @@ pub struct Output {
     pub is_calibrated: bool,
 }
 
-/// The impulse response of the current preset. Kept, because preparing it takes time.
-#[derive(Debug)]
-struct Loaded {
-    name: String,
-    /// `None` if it cannot be read.
-    content: Option<(Impulse, Arc<Kernel>)>,
-}
-
-/// The script of the current preset.
-#[derive(Debug)]
-struct Script {
-    name: String,
-    program: Result<Arc<Program>, ScriptError>,
-    /// What plays, or why nothing does. `None` while the script is off.
-    attempt: Option<Attempt>,
-}
-
-/// A script that has been started with certain values.
-#[derive(Debug)]
-struct Attempt {
-    sample_rate: u32,
-    values: Values,
-    result: Result<Arc<Instance>, ErrorKind>,
-    /// Whether clients know that the engine has stopped it.
-    is_failure_known: bool,
-}
-
-impl Attempt {
-    fn new(program: &Arc<Program>, sample_rate: u32, values: Values) -> Self {
-        let instance = Instance::new(Arc::clone(program), f64::from(sample_rate), &values);
-        Self {
-            sample_rate,
-            values,
-            result: instance.map(Arc::new),
-            is_failure_known: false,
-        }
-    }
-
-    fn failure(&self) -> Option<ErrorKind> {
-        match &self.result {
-            Ok(instance) => instance.failure(),
-            Err(kind) => Some(*kind),
-        }
-    }
-
-    /// Whether this can go on with other values.
-    fn takes_values(&self) -> bool {
-        let can_change = |i: &Arc<Instance>| i.takes_values() && i.failure().is_none();
-        self.result.as_ref().is_ok_and(can_change)
-    }
-}
-
-impl Script {
-    fn load(store: &Store, name: &str) -> Self {
-        let program = match store.load_script(name) {
-            Ok(source) => Program::compile(&source).map(Arc::new),
-            Err(e) => {
-                eprintln!("koondsp-daemon: cannot use script: {e}");
-                Err(ScriptError::general(ErrorKind::Missing))
-            }
-        };
-        Self {
-            name: name.to_owned(),
-            program,
-            attempt: None,
-        }
-    }
-
-    fn describe(&self) -> koondsp_ipc::Script {
-        let failure = || self.attempt.as_ref().and_then(Attempt::failure);
-        koondsp_ipc::Script {
-            metadata: self.program.as_ref().ok().map(|p| p.metadata().clone()),
-            error: match &self.program {
-                Ok(_) => failure().map(ScriptError::general),
-                Err(error) => Some(error.clone()),
-            },
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct Session {
     store: Store,
@@ -143,12 +59,7 @@ pub struct Session {
     active: Option<String>,
 
     audio: AudioStatus,
-    controls: Option<Controls>,
-    sample_rate: u32,
-    impulse: Option<Loaded>,
-    script: Option<Script>,
-    /// Calibration of the speakers. Kept, because preparing it takes time.
-    calibration: Option<Arc<Kernel>>,
+    player: Player,
     meters: Meters,
     meters_read: Option<Instant>,
     /// Whether the original plays instead, for comparison. Not saved.
@@ -169,11 +80,7 @@ impl Session {
             outputs: Vec::new(),
             active: None,
             audio: AudioStatus::Unavailable,
-            controls: None,
-            sample_rate: DEFAULT_SAMPLE_RATE as u32,
-            impulse: None,
-            script: None,
-            calibration: None,
+            player: Player::default(),
             meters: Meters::default(),
             meters_read: None,
             compare: false,
@@ -187,10 +94,7 @@ impl Session {
     /// Creates an engine for a new connection to the audio server. It starts with the current
     /// sound and replaces any earlier one.
     pub fn connect_engine(&mut self) -> Engine {
-        let (controls, engine) = engine::create();
-        self.controls = Some(controls);
-        // What the earlier engine has of it will not come back.
-        self.script = None;
+        let engine = self.player.connect();
         self.update_engine();
         engine
     }
@@ -206,15 +110,14 @@ impl Session {
             self.revision += 1;
         }
         if status == AudioStatus::Unavailable {
-            self.controls = None;
+            self.player.disconnect();
             self.set_outputs(Vec::new(), None);
         }
     }
 
     /// Takes note of the rate at which the engine runs.
     pub fn set_sample_rate(&mut self, sample_rate: u32) {
-        if self.sample_rate != sample_rate {
-            self.sample_rate = sample_rate;
+        if self.player.set_sample_rate(sample_rate) {
             self.revision += 1;
             self.update_engine();
         }
@@ -280,7 +183,10 @@ impl Session {
     pub fn respond(&mut self, request: Request) -> Result<Response, StoreError> {
         match request {
             Request::Poll => {
-                self.notice_script_failure();
+                // Clients learn of it as of any other change.
+                if self.player.notice_script_failure() {
+                    self.revision += 1;
+                }
                 return Ok(Response::Live {
                     revision: self.revision,
                     meters: self.read_meters(),
@@ -325,7 +231,7 @@ impl Session {
             Request::ImportImpulse { path } => {
                 let name = self.store.import_impulse(Path::new(&path))?;
                 // It may have been missing until now.
-                self.impulse = None;
+                self.player.forget_impulse(&name);
                 let mut preset = self.preset.clone();
                 preset.effects.convolver.enabled = true;
                 preset.effects.convolver.impulse = Some(name);
@@ -333,29 +239,31 @@ impl Session {
             }
             Request::DeleteImpulse { name } => {
                 self.store.delete_impulse(&name)?;
-                self.impulse.take_if(|loaded| loaded.name == name);
+                self.player.forget_impulse(&name);
                 self.revision += 1;
                 self.update_engine();
             }
             Request::ImportScript { path } => {
                 let name = self.store.import_script(Path::new(&path))?;
+                self.player.forget_script(&name);
                 let mut preset = self.preset.clone();
                 preset.effects.liveprog = Liveprog {
                     enabled: true,
                     script: Some(name),
                     values: BTreeMap::new(),
                 };
-                self.script = None;
                 self.set_preset(preset);
             }
             Request::DeleteScript { name } => {
                 self.store.delete_script(&name)?;
-                self.script.take_if(|script| script.name == name);
+                self.player.forget_script(&name);
                 self.revision += 1;
                 self.update_engine();
             }
             Request::ReloadScript => {
-                self.script = None;
+                if let Some(name) = &self.preset.effects.liveprog.script {
+                    self.player.forget_script(name);
+                }
                 self.revision += 1;
                 self.update_engine();
             }
@@ -414,17 +322,20 @@ impl Session {
             profiles: self.store.profiles()?,
             devices: connected.chain(absent).collect(),
             impulses: self.store.impulses()?,
-            impulse: self.impulse.as_ref().and_then(|loaded| {
-                let (impulse, kernel) = loaded.content.as_ref()?;
-                Some(koondsp_ipc::Impulse {
+            impulse: self
+                .player
+                .impulse()
+                .map(|(impulse, kernel)| koondsp_ipc::Impulse {
                     channels: impulse.channels().len(),
                     sample_rate: impulse.sample_rate(),
                     seconds: impulse.seconds(),
                     is_shortened: kernel.is_shortened(),
-                })
-            }),
+                }),
             scripts: self.store.scripts()?,
-            script: self.script.as_ref().map(Script::describe),
+            script: self.player.script().map(|status| koondsp_ipc::Script {
+                metadata: status.metadata,
+                error: status.error,
+            }),
             output_kind: self.output_kind(),
             calibration: self.active_calibration(),
         })
@@ -565,124 +476,24 @@ impl Session {
     }
 
     fn update_engine(&mut self) {
-        self.prepare_impulse();
-        self.prepare_script();
-        self.prepare_calibration();
-        let output = self.output_kind();
-        if let Some(controls) = &mut self.controls {
-            let content = self.impulse.as_ref().and_then(|l| l.content.as_ref());
-            controls.set_kernel(content.map(|(_, kernel)| Arc::clone(kernel)));
-            let attempt = self.script.as_ref().and_then(|s| s.attempt.as_ref());
-            controls.set_script(attempt.and_then(|attempt| {
-                let instance = attempt.result.as_ref().ok()?;
-                Some((Arc::clone(instance), attempt.values))
-            }));
-            controls.set_output(output, self.calibration.clone());
-            controls.set(&self.preset, self.persistent.dsp_enabled);
-            controls.set_compare(self.compare);
-        }
-    }
-
-    /// Makes sure that `calibration` is there at the current sample rate if the output needs it.
-    fn prepare_calibration(&mut self) {
-        if !self.active_calibration().is_some_and(|c| c.enabled) {
-            self.calibration = None;
-        } else if self
-            .calibration
-            .as_ref()
-            .is_none_or(|kernel| kernel.sample_rate() != self.sample_rate)
-        {
-            self.calibration = Some(Arc::new(calibration::kernel(self.sample_rate)));
-        }
-    }
-
-    /// Makes sure that `script` is what the preset asks for and, if it is to be heard, that it is
-    /// ready for the current sample rate and values.
-    fn prepare_script(&mut self) {
-        let settings = &self.preset.effects.liveprog;
-        let Some(name) = &settings.script else {
-            self.script = None;
-            return;
+        let sound = Sound {
+            preset: &self.preset,
+            enabled: self.persistent.dsp_enabled,
+            compare: self.compare,
+            output: self.output_kind(),
+            is_calibrated: self.active_calibration().is_some_and(|c| c.enabled),
         };
-        if self.script.as_ref().is_none_or(|s| s.name != *name) {
-            self.script = Some(Script::load(&self.store, name));
-        }
-        let Some(script) = &mut self.script else {
-            return;
-        };
-        let is_heard = settings.enabled && self.persistent.dsp_enabled && self.controls.is_some();
-        let Some(program) = script.program.as_ref().ok().filter(|_| is_heard) else {
-            // When it is turned on again, it starts over instead of playing old echoes.
-            script.attempt = None;
-            return;
-        };
-        let values = program.values(&settings.values);
-        match &mut script.attempt {
-            Some(attempt)
-                if attempt.sample_rate == self.sample_rate
-                    && (attempt.values == values || attempt.takes_values()) =>
-            {
-                attempt.values = values;
-            }
-            attempt => *attempt = Some(Attempt::new(program, self.sample_rate, values)),
-        }
-    }
-
-    /// The engine stops scripts that take too long. Clients learn of it as of any other change.
-    fn notice_script_failure(&mut self) {
-        let attempt = self.script.as_mut().and_then(|s| s.attempt.as_mut());
-        if let Some(attempt) = attempt
-            && !attempt.is_failure_known
-            && attempt.failure().is_some()
-        {
-            attempt.is_failure_known = true;
-            self.revision += 1;
-        }
-    }
-
-    /// Makes sure that `impulse` is what the preset asks for, at the current sample rate.
-    fn prepare_impulse(&mut self) {
-        let Some(name) = &self.preset.effects.convolver.impulse else {
-            self.impulse = None;
-            return;
-        };
-        match &mut self.impulse {
-            Some(loaded) if loaded.name == *name => {
-                if let Some((impulse, kernel)) = &mut loaded.content
-                    && kernel.sample_rate() != self.sample_rate
-                {
-                    *kernel = Arc::new(Kernel::new(impulse, self.sample_rate));
-                }
-            }
-            _ => {
-                let content = match self.store.load_impulse(name) {
-                    Ok(impulse) => {
-                        let kernel = Arc::new(Kernel::new(&impulse, self.sample_rate));
-                        Some((impulse, kernel))
-                    }
-                    Err(e) => {
-                        eprintln!("koondsp-daemon: cannot use impulse response: {e}");
-                        None
-                    }
-                };
-                self.impulse = Some(Loaded {
-                    name: name.clone(),
-                    content,
-                });
-            }
-        }
+        self.player.update(&sound, &self.store);
     }
 
     fn read_meters(&mut self) -> Meters {
         let is_recent = |read: Instant| read.elapsed() < METER_INTERVAL;
         if !self.meters_read.is_some_and(is_recent) {
-            let peaks = self.controls.as_ref().map(Controls::take_peaks);
-            let peaks = peaks.unwrap_or_default();
-            let gain = self.controls.as_ref().map(Controls::match_gain_db);
+            let peaks = self.player.take_peaks();
             self.meters = Meters {
                 input: peaks.input,
                 output: peaks.output,
-                match_gain_db: gain.unwrap_or_default(),
+                match_gain_db: self.player.match_gain_db(),
             };
             self.meters_read = Some(Instant::now());
         }
@@ -698,6 +509,7 @@ impl Session {
 mod tests {
     use super::*;
     use koondsp_core::{Filter, FilterKind, factory};
+    use koondsp_liveprog::ErrorKind;
     use tempfile::TempDir;
 
     const JACK: &str = "alsa#headphones";
@@ -782,7 +594,7 @@ mod tests {
             let calibration = state.calibration.unwrap();
             assert_eq!(calibration.is_suitable, active == SPEAKERS);
             // What clients are told is what the engine gets.
-            assert_eq!(s.calibration.is_some(), calibration.enabled);
+            assert_eq!(s.player.calibration().is_some(), calibration.enabled);
             calibration.enabled
         };
         assert!(!calibration(&mut s, JACK));
@@ -814,7 +626,7 @@ mod tests {
 
         // The kernel has to suit the sample rate.
         s.set_sample_rate(44_100);
-        assert_eq!(s.calibration.as_ref().unwrap().sample_rate(), 44_100);
+        assert_eq!(s.player.calibration().unwrap().sample_rate(), 44_100);
 
         plug(&mut s, &[], None);
         let revision = state(&mut s).revision;
@@ -833,7 +645,7 @@ mod tests {
         assert_eq!(before.calibration, None);
         let after = ask(&mut s, Request::SetCalibration { enabled: true });
         assert_eq!(after, before);
-        assert!(s.calibration.is_none());
+        assert!(s.player.calibration().is_none());
     }
 
     #[test]
@@ -995,6 +807,22 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_of_a_newer_version_is_left_alone() {
+        let (dir, mut s) = prepared();
+        assign(&mut s, JACK, Some("A"));
+        let file = dir.path().join("profiles/A.toml");
+        let newer = "schema_version = 99\npreamp_db = 20.0\n";
+        std::fs::write(&file, newer).unwrap();
+        plug(&mut s, &[BUDS], Some(BUDS));
+        plug(&mut s, &[JACK], Some(JACK));
+        // Not with settings that may mean something else by now
+        let st = state(&mut s);
+        assert_eq!(st.preset, sound(9.0));
+        assert_eq!(st.devices[0].profile.as_deref(), Some("A"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+    }
+
+    #[test]
     fn the_engine_receives_every_relevant_change() {
         let (_dir, mut s) = prepared();
         let mut engine = s.connect_engine();
@@ -1135,10 +963,7 @@ mod tests {
         let request = |preset: &Preset| Request::SetPreset {
             preset: preset.clone(),
         };
-        let instance = |s: &Session| {
-            let attempt = s.script.as_ref()?.attempt.as_ref()?;
-            attempt.result.as_ref().ok().map(Arc::clone)
-        };
+        let instance = |s: &Session| s.player.script_instance().map(Arc::clone);
         ask(&mut s, request(&preset));
         let first = instance(&s).unwrap();
         let values = &mut preset.effects.liveprog.values;

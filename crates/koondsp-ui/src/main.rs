@@ -117,8 +117,8 @@ fn set_up_autostart(
     let portal_autostart = settings.portal_autostart;
     let (done, result) = async_channel::bounded(1);
     thread::spawn(move || {
-        let is_running =
-            koondsp_ipc::socket_path().is_some_and(|socket| autostart::is_running(&socket));
+        let is_running = koondsp_ipc::socket_path()
+            .is_some_and(|socket| koondsp_ipc::transport::is_listening(&socket));
         // The portal may ask the user, and the engine need not wait for the answer.
         let ready = (!autostart.uses_portal()).then_some(ready);
         let outcome = autostart.set_up(configured, portal_autostart, is_running);

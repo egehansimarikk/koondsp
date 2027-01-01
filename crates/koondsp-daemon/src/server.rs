@@ -2,47 +2,22 @@
 //! Serves the IPC protocol, one thread per client.
 
 use std::{
-    fs,
     io::{self, BufReader},
-    os::unix::{
-        fs::DirBuilderExt,
-        net::{UnixListener, UnixStream},
-    },
-    path::Path,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 
-use koondsp_ipc::{ErrorKind, Request, Response, read_message, write_message};
+use koondsp_ipc::{
+    ErrorKind, Request, Response, read_message,
+    transport::{Listener, Stream},
+    write_message,
+};
 
 use crate::{lock, session::Session, store::StoreError};
 
-/// Binds the socket, replacing one left behind by a daemon that is no longer running.
-pub fn bind(path: &Path) -> io::Result<UnixListener> {
-    if let Some(dir) = path.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-    }
-    match UnixListener::bind(path) {
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-            if UnixStream::connect(path).is_ok() {
-                return Err(io::Error::new(
-                    io::ErrorKind::AddrInUse,
-                    "another instance is already running",
-                ));
-            }
-            fs::remove_file(path)?;
-            UnixListener::bind(path)
-        }
-        result => result,
-    }
-}
-
 /// Accepts clients until the process ends.
-pub fn serve(listener: &UnixListener, session: &Arc<Mutex<Session>>) {
+pub fn serve(listener: &Listener, session: &Arc<Mutex<Session>>) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
@@ -62,7 +37,7 @@ pub fn serve(listener: &UnixListener, session: &Arc<Mutex<Session>>) {
     }
 }
 
-fn handle_client(stream: UnixStream, session: &Mutex<Session>) -> io::Result<()> {
+fn handle_client(stream: Stream, session: &Mutex<Session>) -> io::Result<()> {
     let mut is_comparing = false;
     let result = converse(stream, session, &mut is_comparing);
     // Nobody would know why the sound stays unprocessed.
@@ -73,11 +48,7 @@ fn handle_client(stream: UnixStream, session: &Mutex<Session>) -> io::Result<()>
 }
 
 /// Answers requests until the client goes away. `is_comparing` follows what it has asked for.
-fn converse(
-    stream: UnixStream,
-    session: &Mutex<Session>,
-    is_comparing: &mut bool,
-) -> io::Result<()> {
+fn converse(stream: Stream, session: &Mutex<Session>, is_comparing: &mut bool) -> io::Result<()> {
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     loop {
@@ -124,7 +95,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use koondsp_core::Preset;
-    use koondsp_ipc::{Client, Request};
+    use koondsp_ipc::{Client, Request, transport::listen};
 
     #[test]
     fn clients_can_talk_to_the_server() {
@@ -132,8 +103,8 @@ mod tests {
         let socket = dir.path().join("run/daemon.sock");
         let (store, persistent) = Store::open(dir.path().join("config")).unwrap();
         let session = Arc::new(Mutex::new(Session::new(store, persistent)));
-        let listener = bind(&socket).unwrap();
-        assert!(bind(&socket).is_err(), "second instance must be refused");
+        let listener = listen(&socket).unwrap();
+        assert!(listen(&socket).is_err(), "second instance must be refused");
         thread::spawn(move || serve(&listener, &session));
 
         let mut a = Client::connect(&socket).unwrap();
@@ -177,7 +148,7 @@ mod tests {
         let socket = dir.path().join("daemon.sock");
         let (store, persistent) = Store::open(dir.path().join("config")).unwrap();
         let session = Arc::new(Mutex::new(Session::new(store, persistent)));
-        let listener = bind(&socket).unwrap();
+        let listener = listen(&socket).unwrap();
         thread::spawn(move || serve(&listener, &session));
 
         let compare = |client: &mut Client| match client.request(&Request::GetState).unwrap() {
@@ -202,8 +173,8 @@ mod tests {
     fn a_stale_socket_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        drop(bind(&socket).unwrap());
+        drop(listen(&socket).unwrap());
         assert!(socket.exists());
-        assert!(bind(&socket).is_ok());
+        assert!(listen(&socket).is_ok());
     }
 }

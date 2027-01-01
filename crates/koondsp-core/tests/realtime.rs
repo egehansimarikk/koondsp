@@ -113,3 +113,117 @@ fn processing_never_allocates_or_frees() {
     drop(vec![1u8; 8]);
     assert!(CALLS.get() > 0, "the counter itself must work");
 }
+
+/// Small source of numbers that are the same in every run.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.next()
+    }
+
+    fn flip(&mut self) -> bool {
+        self.next() < 0.5
+    }
+
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[(self.next() * items.len() as f64) as usize]
+    }
+
+    fn preset(&mut self) -> Preset {
+        let kinds = [
+            FilterKind::Peaking,
+            FilterKind::LowShelf,
+            FilterKind::HighShelf,
+        ];
+        let count = self.between(0.0, 40.0) as usize;
+        let filters = (0..count).map(|_| {
+            let (kind, freq) = (*self.pick(&kinds), self.between(1.0, 40_000.0));
+            Filter::new(
+                kind,
+                freq,
+                self.between(-30.0, 30.0),
+                self.between(0.05, 30.0),
+            )
+        });
+        let filters = filters.collect();
+        let mut preset = Preset {
+            preamp_db: self.between(-30.0, 30.0),
+            filters,
+            ..Preset::default()
+        };
+        let effects = &mut preset.effects;
+        effects.graphic.enabled = self.flip();
+        effects.ddc = ddc::parse("SR_44100:1,0,0,0.5,0").unwrap().0;
+        effects.ddc.enabled = self.flip();
+        effects.bass.enabled = self.flip();
+        effects.tube.enabled = self.flip();
+        effects.convolver.enabled = self.flip();
+        effects.stereo.enabled = self.flip();
+        effects.stereo.width = self.between(0.0, 3.0);
+        effects.crossfeed.enabled = self.flip();
+        effects.reverb.enabled = self.flip();
+        effects.reverb.size = self.next();
+        effects.liveprog.enabled = self.flip();
+        effects.compressor.enabled = self.flip();
+        let mode = &self.pick(studio::modes()).name;
+        effects.studio = studio::Settings::new(mode);
+        preset
+    }
+}
+
+/// Hosts decide about block sizes and rates, and plugins before this one about the samples.
+#[test]
+fn nothing_that_a_host_does_can_disturb_the_audio_thread() {
+    const RATES: [u32; 7] = [8000, 44_100, 48_000, 96_000, 192_000, 384_000, 768_000];
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let (mut controls, mut engine) = engine::create();
+    let impulse = Impulse::new(48_000, vec![vec![0.1; 3000]; 2]).unwrap();
+    let ceiling = 10f32.powf(-0.5 / 20.0) * 1.000_01;
+    for step in 0..60 {
+        let rate = *random.pick(&RATES);
+        let preset = random.preset();
+        assert!(preset.is_valid());
+        let kernel = Arc::new(Kernel::new(&impulse, rate));
+        controls.set_kernel(random.flip().then_some(kernel));
+        let source = random.pick(builtin::scripts()).source;
+        let program = Arc::new(Program::compile(source).unwrap());
+        let defaults = program.defaults();
+        let instance = Instance::new(program, f64::from(rate), &defaults).unwrap();
+        controls.set_script(Some((Arc::new(instance), defaults)));
+        let kind = *random.pick(&[OutputKind::Speaker, OutputKind::Headphone]);
+        controls.set_output(kind, None);
+        controls.set(&preset, true);
+        controls.set_compare(random.flip());
+
+        let (mut highest, mut invalid) = (0.0f32, 0);
+        let before = CALLS.get();
+        for block in [0, 1, 7, 480, 4096, 1, 0, 4096] {
+            let level = random.between(0.0, 4.0) as f32;
+            engine.process(
+                f64::from(rate),
+                block,
+                |i| match i % 97 {
+                    13 => [f32::NAN, f32::INFINITY],
+                    _ => [(i as f32).sin() * level, (i as f32 * 0.1).cos() * level],
+                },
+                |_, frame| {
+                    for x in frame {
+                        invalid += u32::from(!x.is_finite());
+                        highest = highest.max(x.abs());
+                    }
+                },
+            );
+        }
+        assert_eq!(CALLS.get(), before, "step {step} at {rate} Hz");
+        assert_eq!(invalid, 0, "step {step} at {rate} Hz: {preset:?}");
+        assert!(highest <= ceiling, "{highest} in step {step} at {rate} Hz");
+    }
+}

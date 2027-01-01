@@ -42,9 +42,9 @@ scripts/build-deb.sh koondsp.deb     # from the release build; needs dpkg-dev
 
 ## Architecture
 
-Crate dependencies point one way: `koondsp-liveprog` (EEL compiler and VM) ← `koondsp-core` (DSP, engine, presets) ← `koondsp-autoeq` (curve fitting) and `koondsp-ipc` (protocol) ← `koondsp-daemon` and `koondsp-ui`. `koondsp-core` opens no files or devices.
+Crate dependencies point one way: `koondsp-liveprog` (EEL compiler and VM) ← `koondsp-core` (DSP, engine, presets) ← `koondsp-autoeq` (curve fitting) and `koondsp-ipc` (protocol) ← `koondsp-daemon` and `koondsp-ui`. `koondsp-core` opens no files or devices. `koondsp-core`, `koondsp-liveprog`, `koondsp-autoeq` and `koondsp-ipc` must also build on Windows (CI checks it); socket code belongs in `koondsp-ipc/src/transport.rs`.
 
-**The daemon owns the sound.** `Session` (`koondsp-daemon/src/session.rs`), behind one mutex, holds the current state: which preset applies (one general sound plus one per output device with an assigned profile), the loaded impulse response and script, and persistence through `Store` (TOML/WAV/EEL under `~/.config/koondsp`). The interface is only a client: newline-delimited JSON over `$XDG_RUNTIME_DIR/koondsp/daemon.sock`, one response per request. It polls, and fetches the full `State` when `revision` changes, so every change to `State` must bump the revision. The autoeq solver runs in the UI process.
+**The daemon owns the sound.** `Session` (`koondsp-daemon/src/session.rs`), behind one mutex, holds the current state: which preset applies (one general sound plus one per output device with an assigned profile), the loaded impulse response and script, and persistence through `Store` (TOML/WAV/EEL under `~/.config/koondsp`). It decides *which* sound applies; `Player` (`koondsp-core/src/player.rs`) prepares kernels and scripts for it and drives the engine, so that other hosts can reuse that. The interface is only a client: newline-delimited JSON over `$XDG_RUNTIME_DIR/koondsp/daemon.sock`, one response per request. It polls, and fetches the full `State` when `revision` changes, so every change to `State` must bump the revision. The autoeq solver runs in the UI process.
 
 **Audio path** (`koondsp-daemon/src/audio.rs`): a virtual sink marked as a WirePlumber smart filter, plus a playback stream triggered in the same cycle.
 
@@ -60,6 +60,7 @@ Crate dependencies point one way: `koondsp-liveprog` (EEL compiler and VM) ← `
 
 - Every source file starts with `// SPDX-License-Identifier: GPL-3.0-or-later`. `unsafe_code` is denied for the workspace.
 - A new user-visible string needs `@tr("…")` in Slint and an entry in `koondsp-ui/lang/tr/LC_MESSAGES/koondsp-ui.po`; a test fails on missing and on unused entries. That test lists the `.slint` files by name, so add new ones to it.
+- Profile files must work on every computer (`koondsp-core/src/profile.rs`, `name.rs`): names instead of paths, and a `schema_version` that only rises with changes that older programs would misread.
 - Old files and old daemons must keep working: add fields to `Persistent`, `Preset`/`Effects` and IPC `State` with serde defaults (an updated UI can meet a daemon that has not restarted yet).
 - The dev profile builds the numeric crates with `opt-level = 2`; they are too slow to test otherwise.
 

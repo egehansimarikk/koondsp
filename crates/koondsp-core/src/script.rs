@@ -3,26 +3,40 @@
 //!
 //! A machine has too much memory to be copied or to be created on the audio thread. The control
 //! side prepares it inside an [`Instance`]. The audio thread takes it out when it starts to play
-//! and puts it back when it has finished, so that the memory is freed on the control side. The
-//! lock in between is never contended, because the control side only uses it to create an instance
-//! and to drop it.
+//! and puts it back when it has finished, so that the memory is freed on the control side. Both
+//! are single atomic exchanges of a pointer.
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU8, Ordering::Relaxed},
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering::Relaxed},
+    },
 };
 
+use crossbeam_utils::atomic::AtomicCell;
 use koondsp_liveprog::{ErrorKind, Machine, Program, Values};
 
 /// A script prepared for one sample rate.
-#[derive(Debug)]
 pub struct Instance {
     sample_rate: f64,
     has_slider_section: bool,
-    machine: Mutex<Option<Box<Machine>>>,
+    machine: AtomicCell<Option<Box<Machine>>>,
     /// Index into [`FAILURES`] plus one, or 0.
     failure: AtomicU8,
 }
+
+impl fmt::Debug for Instance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Instance")
+            .field("sample_rate", &self.sample_rate)
+            .field("failure", &self.failure())
+            .finish_non_exhaustive()
+    }
+}
+
+// Otherwise it would use a lock.
+const _: () = assert!(AtomicCell::<Option<Box<Machine>>>::is_lock_free());
 
 /// What can go wrong while a script plays.
 const FAILURES: [ErrorKind; 2] = [ErrorKind::TooSlow, ErrorKind::NotANumber];
@@ -42,7 +56,7 @@ impl Instance {
         Ok(Self {
             sample_rate,
             has_slider_section,
-            machine: Mutex::new(Some(Box::new(machine))),
+            machine: AtomicCell::new(Some(Box::new(machine))),
             failure: AtomicU8::new(0),
         })
     }
@@ -75,7 +89,7 @@ struct Running {
 
 impl Running {
     fn start(instance: &Arc<Instance>, values: &Values) -> Option<Self> {
-        let mut machine = instance.machine.try_lock().ok()?.take()?;
+        let mut machine = instance.machine.take()?;
         machine.set_values(values);
         Some(Self {
             instance: Arc::clone(instance),
@@ -84,9 +98,8 @@ impl Running {
     }
 
     fn give_back(self) {
-        if let Ok(mut place) = self.instance.machine.try_lock() {
-            *place = Some(self.machine);
-        }
+        // The place is empty, because this machine was taken from it. Nothing is freed here.
+        self.instance.machine.store(Some(self.machine));
     }
 }
 

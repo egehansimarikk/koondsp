@@ -17,7 +17,7 @@ use std::{fmt, sync::Arc};
 
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex};
 
-use crate::impulse::Impulse;
+use crate::{impulse::Impulse, memory};
 
 /// Samples per partition.
 const BLOCK: usize = 512;
@@ -368,7 +368,7 @@ impl Convolver {
             input: [vec![0.0; FFT], vec![0.0; FFT]],
             position: 0,
             history: History {
-                spectra: [0, 1].map(|_| vec![ZERO; MAX_PARTITIONS * BINS]),
+                spectra: [0, 1].map(|_| memory::touched(ZERO, MAX_PARTITIONS * BINS)),
                 newest: 0,
                 filled: 0,
             },

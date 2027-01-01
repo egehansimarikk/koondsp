@@ -123,15 +123,7 @@ impl Settings {
 }
 
 fn path() -> Option<PathBuf> {
-    config_dir().map(|dir| dir.join("koondsp/ui.toml"))
-}
-
-/// The directory for the settings of all applications.
-pub fn config_dir() -> Option<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|home| home.join(".config")))
+    koondsp_ipc::config_home().map(|dir| dir.join("koondsp/ui.toml"))
 }
 
 #[cfg(test)]

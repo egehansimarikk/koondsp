@@ -2624,6 +2624,7 @@ dependencies = [
 name = "koondsp-core"
 version = "0.1.2"
 dependencies = [
+ "crossbeam-utils",
  "hound",
  "koondsp-liveprog",
  "realfft",

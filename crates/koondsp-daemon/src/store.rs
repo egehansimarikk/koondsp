@@ -11,6 +11,9 @@ use std::{
 use koondsp_core::{
     Preset, factory,
     impulse::{Impulse, ImpulseError},
+    name,
+    player::Library,
+    profile::{Document, NewerSchema},
 };
 use koondsp_liveprog::{ErrorKind, Program, builtin};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -31,6 +34,8 @@ pub enum StoreError {
     NotFound(String),
     #[error("the settings contain invalid filter values")]
     InvalidPreset,
+    #[error("the profile \"{name}\" cannot be used: {source}")]
+    Newer { name: String, source: NewerSchema },
     #[error(transparent)]
     Impulse(#[from] ImpulseError),
     #[error("the file is not a script")]
@@ -153,8 +158,12 @@ impl Store {
                 .map(|factory| factory.preset.clone())
                 .ok_or_else(|| StoreError::NotFound(name.to_owned()));
         }
-        let preset = read(&self.profile_path(name)?)?
+        let document: Document = read(&self.profile_path(name)?)?
             .ok_or_else(|| StoreError::NotFound(name.to_owned()))?;
+        let preset = document.into_preset().map_err(|source| StoreError::Newer {
+            name: name.to_owned(),
+            source,
+        })?;
         validate(&preset)?;
         Ok(preset)
     }
@@ -167,10 +176,12 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate(preset)?;
         let path = self.profile_path(name)?;
-        if !replace && path.exists() {
+        if !path.exists() {
+            check_new_name(name)?;
+        } else if !replace {
             return Err(StoreError::NameTaken(name.to_owned()));
         }
-        write(&path, preset)
+        write(&path, &Document::new(preset.clone()))
     }
 
     pub fn rename_profile(&self, from: &str, to: &str) -> Result<(), StoreError> {
@@ -178,8 +189,11 @@ impl Store {
         if !old.exists() {
             return Err(StoreError::NotFound(from.to_owned()));
         }
-        if new.exists() && from != to {
-            return Err(StoreError::NameTaken(to.to_owned()));
+        if from != to {
+            check_new_name(to)?;
+            if new.exists() {
+                return Err(StoreError::NameTaken(to.to_owned()));
+            }
         }
         fs::rename(&old, new).map_err(io_error(&old))
     }
@@ -220,10 +234,10 @@ impl Store {
         path: impl Fn(&str) -> Result<PathBuf, StoreError>,
     ) -> Result<String, StoreError> {
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-        let stem = stem.trim().trim_start_matches('.');
+        let stem = name::to_portable(&stem);
         for number in 1.. {
             let name = match number {
-                1 => stem.to_owned(),
+                1 => stem.clone(),
                 _ => format!("{stem} ({number})"),
             };
             let path = path(&name)?;
@@ -296,6 +310,20 @@ impl Store {
     }
 }
 
+impl Library for Store {
+    fn impulse(&self, name: &str) -> Option<Impulse> {
+        self.load_impulse(name)
+            .inspect_err(|e| eprintln!("koondsp-daemon: cannot use impulse response: {e}"))
+            .ok()
+    }
+
+    fn script(&self, name: &str) -> Option<String> {
+        self.load_script(name)
+            .inspect_err(|e| eprintln!("koondsp-daemon: cannot use script: {e}"))
+            .ok()
+    }
+}
+
 fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, StoreError> {
     let metadata = fs::metadata(path).map_err(io_error(path))?;
     if !metadata.is_file() || metadata.len() > limit {
@@ -306,11 +334,21 @@ fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, StoreError> {
 
 /// Names double as file names, so they must not be able to leave their directory.
 fn is_valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 200
-        && name.trim() == name
-        && !name.starts_with('.')
-        && !name.contains(|c: char| c == '/' || c.is_control())
+    if cfg!(windows) {
+        name::is_portable(name)
+    } else {
+        // Older versions have allowed names that are impossible on Windows.
+        name::is_safe(name)
+    }
+}
+
+/// What is created now has to be possible on every system.
+fn check_new_name(name: &str) -> Result<(), StoreError> {
+    if name::is_portable(name) {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidName(name.to_owned()))
+    }
 }
 
 pub fn validate(preset: &Preset) -> Result<(), StoreError> {
@@ -520,6 +558,68 @@ pub mod tests {
                 ),
                 "{name:?}"
             );
+        }
+    }
+
+    #[test]
+    fn profile_files_are_portable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = Store::open(dir.path().into()).unwrap();
+        let file = |name: &str| dir.path().join(format!("profiles/{name}.toml"));
+        let mut sound = preset();
+        sound.effects.convolver.impulse = Some("C:\\Users\\a\\Room.wav".into());
+        store.save_profile("New", &sound, false).unwrap();
+        let text = fs::read_to_string(file("New")).unwrap();
+        assert!(text.starts_with("schema_version = 1\n"), "{text}");
+        assert!(!text.contains("Users"), "{text}");
+        sound.effects.convolver.impulse = Some("Room".into());
+        assert_eq!(store.load_profile("New").unwrap(), sound);
+
+        // As version 0.1.2 has written it, with an integer where a person has edited it
+        let text = "preamp_db = -3\n\n[[filters]]\nkind = \"peaking\"\nfreq = 1000.0\n\
+                    gain_db = 2.0\nq = 1.0\n\n[effects.bass]\nenabled = true\n";
+        fs::write(file("Old"), text).unwrap();
+        let old = store.load_profile("Old").unwrap();
+        assert_eq!((old.preamp_db, old.filters.len()), (-3.0, 1));
+        assert!(old.effects.bass.enabled);
+
+        let newer = "schema_version = 2\npreamp_db = -3.0\n";
+        fs::write(file("Newer"), newer).unwrap();
+        let result = store.load_profile("Newer");
+        assert!(matches!(result, Err(StoreError::Newer { .. })));
+        assert_eq!(fs::read_to_string(file("Newer")).unwrap(), newer);
+    }
+
+    #[test]
+    fn new_names_are_portable_and_old_ones_stay_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = Store::open(dir.path().join("config")).unwrap();
+        for name in ["Room: large", "..\\state", "CON", "COM1.old", "End."] {
+            let result = store.save_profile(name, &preset(), true);
+            assert!(matches!(result, Err(StoreError::InvalidName(_))), "{name}");
+        }
+        store.save_profile("A", &preset(), false).unwrap();
+        let result = store.rename_profile("A", "A?");
+        assert!(matches!(result, Err(StoreError::InvalidName(_))));
+        let source = dir.path().join("Genis.wav");
+        fs::write(&source, wav(8192)).unwrap();
+        assert_eq!(store.import_impulse(&source).unwrap(), "Genis");
+
+        // Windows cannot have such files in the first place.
+        #[cfg(unix)]
+        {
+            let old = dir.path().join("config/profiles/Room: large.toml");
+            fs::write(&old, "preamp_db = -1.0").unwrap();
+            assert_eq!(store.load_profile("Room: large").unwrap().preamp_db, -1.0);
+            store.save_profile("Room: large", &preset(), true).unwrap();
+            assert_eq!(store.load_profile("Room: large").unwrap(), preset());
+            store.rename_profile("Room: large", "Room").unwrap();
+            assert!(!old.exists());
+
+            let source = dir.path().join("Hall: big.wav");
+            fs::write(&source, wav(4096)).unwrap();
+            assert_eq!(store.import_impulse(&source).unwrap(), "Hall_ big");
+            assert_eq!(store.import_impulse(&source).unwrap(), "Hall_ big");
         }
     }
 
