@@ -5,7 +5,8 @@
 <h1 align="center">Kōon DSP</h1>
 
 <p align="center">
-  System-wide parametric equalizer and automatic headphone correction for Linux, made for Kōon OS.
+  System-wide parametric equalizer and automatic headphone correction for Linux and Windows 11, made for
+  Kōon OS.
 </p>
 
 <p align="center">
@@ -13,24 +14,33 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
   <img src="https://img.shields.io/badge/Rust-1.97%2B-orange?logo=rust" alt="Rust 1.97 or newer">
   <img src="https://img.shields.io/badge/PipeWire-native-brightgreen" alt="Native PipeWire support">
+  <img src="https://img.shields.io/badge/Windows%2011-64--bit-0078D4" alt="Windows 11, 64-bit">
 </p>
 
 ![Overview with the frequency response and a switch for every part of the signal chain](assets/screenshots/overview.png)
 
+| Platform | How sound is processed |
+| --- | --- |
+| Linux, x86-64 | A PipeWire filter in a background service |
+| Windows 11, 64-bit (x64) | An audio processing object (APO) of our own inside the audio service of Windows |
+
+Both run the same engine, with the same effects and profiles.
+
 ## Features
 
-- **Processes all sound** through a native PipeWire filter. It stays out of the way of your volume
-  keys and output selection, runs at the sample rate of the hardware, and if its engine stops, sound
-  simply goes straight to the output.
+- **Processes all sound**, through a native PipeWire filter on Linux and inside the audio service on
+  Windows. It stays out of the way of your volume keys and output selection and runs at the sample
+  rate of the hardware. If the engine stops on Linux, sound simply goes straight to the output.
 - **A profile for each output.** Plug in your headphones and their equalizer is active; switch back to
-  the speakers and theirs returns. Headphone jack and built-in speakers count as separate outputs.
+  the speakers and theirs returns. Headphone jack and built-in speakers count as separate outputs, on
+  Windows only if the driver lists them separately.
 - **Twelve factory presets** to start from, such as bass boost, vocal clarity, FPS gaming, natural
   speaker stage and a night mode. One click switches to them, and you can save changes as a profile
   of your own.
 - **Studio Modes** for music, movies and games: a ten-band curve with surround, crystalizer, bass
   and smart volume, tuned separately for speakers and headphones. Four sliders adjust the mode you
   have chosen.
-- **Laptop Speaker Tuning** for the Tulpar T7 V26.2 (Realtek ALC255, subsystem `1558:2566`): a
+- **Laptop Speaker Tuning** (Linux only) for the Tulpar T7 V26.2 (Realtek ALC255, subsystem `1558:2566`): a
   linear-phase filter corrects the built-in speakers. It turns itself off for headphones, Bluetooth
   and every other output, and a switch overrides that for each of them. Other computers do not show
   it.
@@ -38,7 +48,8 @@
 - **Limiter** that catches peaks above -0.5 dBFS. It looks 1.5 ms ahead, which is the only delay added.
 - **Input and output meters**, and a bypass switch for comparing.
 - **AutoEQ generator.** Fits 5 to 12 filters that bring a measured frequency response to a target,
-  within your limits for boost and Q. It takes about a tenth of a second.
+  within your limits for boost and Q. It takes about a tenth of a second. The last measurement, target
+  and options are still there after a restart.
 - **Targets included:** Harman IE 2019, Harman OE 2018, IEF Neutral 2023 and diffuse field
   (ISO 11904-1). You can load your own as well.
 - **Interactive graph.** Drag filters to move them, scroll to change their Q, and watch the predicted
@@ -75,6 +86,8 @@
 ![Liveprog page with a list of scripts and the parameters of one of them](assets/screenshots/liveprog.png)
 
 ## Installation
+
+### Linux
 
 Download a package from the [releases page](https://github.com/egehansimarikk/koondsp/releases).
 Replace `VERSION` with the version you downloaded.
@@ -123,6 +136,61 @@ RUN dnf install -y /tmp/koondsp.rpm && rm /tmp/koondsp.rpm \
     && systemctl --global enable koondsp-daemon.service
 ```
 
+### Windows
+
+You need **Windows 11, 64-bit (x64)** and administrator rights. Download `KoonDSP-Setup.exe` from the
+[releases page](https://github.com/egehansimarikk/koondsp/releases).
+
+> [!NOTE]
+> The first release for Windows has not been published yet: those up to 0.1.2 contain packages for
+> Linux only. The next one will include the installer. Until then, you can
+> [build it yourself](#windows-1).
+
+1. Run `KoonDSP-Setup.exe`. It is not signed, so Windows may warn about an unknown publisher. The
+   installer only copies files; your sound stays as it is.
+2. Open Kōon DSP and select **Set up…** next to your output under **Settings** > **Sound engine in
+   Windows**. All sound is interrupted briefly.
+3. Read what **Allow unsigned effects?** says, and agree if you accept it (see below).
+4. Play something. The output now says that the engine is loaded, and at which rate it runs. If it does
+   not, restart Windows.
+
+Each output is set up once. If it does not play any more afterwards, Kōon DSP undoes the change by
+itself.
+
+> [!WARNING]
+> **The engine is not signed by Microsoft.** Windows only loads it with the protection of its audio
+> service turned off, so setting up an output sets `DisableProtectedAudioDG` to 1, after asking you.
+> This holds for the whole computer:
+>
+> - **Security:** any program with administrator rights can then place code in the audio service.
+> - **Copy protection (DRM):** some protected films and music may refuse to play.
+>
+> **Undo everything** and the uninstaller turn the protection on again.
+
+> [!IMPORTANT]
+> **Audio enhancements must be on.** With them off, Windows loads no effects at all: sound plays
+> unprocessed, and the meters stay silent. Kōon DSP then says so under **Settings** and offers **Turn
+> on…**. In Windows, it is under **Settings** > **System** > **Sound** > your output > **Audio
+> enhancements**, where **Device Default Effects** is the right choice.
+
+The engine runs in `audiodg.exe`, a part of Windows. **Your equalizer therefore goes on playing after you
+quit Kōon DSP**, and after a restart of Windows. The application is only needed to change something and
+to switch profiles along with the output. It starts with Windows unless you turn off **Start with
+Windows** under **Settings**.
+
+To undo it, under **Settings** > **Sound engine in Windows**:
+
+- **Undo** takes the engine away from one output.
+- **Undo everything** takes it away from all of them and restores what was there before, including
+  `DisableProtectedAudioDG`. Kōon DSP stays installed.
+- **Uninstall…** does the same and removes the program. You can also do that under **Installed apps** in
+  the settings of Windows, after quitting Kōon DSP from the tray. If something cannot be restored, the
+  uninstaller says so and asks before it goes on. Your profiles stay in `%APPDATA%\koondsp`.
+
+Setting up, **Undo everything** and uninstalling have been verified on Windows 11 with a built-in
+Realtek output, which plays as before afterwards. Bluetooth, USB and HDMI outputs have not been tried on
+real hardware yet.
+
 ## Updating
 
 **Check for updates** under **Settings** looks at the latest release on GitHub. Nothing is contacted
@@ -134,17 +202,19 @@ before you select it. What happens next depends on how Kōon DSP was installed:
   `pkexec`, the command to run in a terminal is shown.
 - **RPM, AppImage, archive:** the file to download and the command for it are shown.
 - **Flatpak:** your software center takes care of updates.
+- **Windows:** the file to download is shown. Quit Kōon DSP from the tray and run the new installer;
+  your settings and outputs stay as they are.
 
-`koondsp-ui --check-update` prints the same findings in a terminal without changing anything.
+On Linux, `koondsp-ui --check-update` prints the same findings in a terminal without changing anything.
 
 ## Comparing and watching
 
 - **Compare**, next to the DSP switch, plays the original at the loudness of the processed sound,
   so that louder does not pass for better. The gain it needed is shown; it follows your changes.
   Hiding or closing the window ends the comparison.
-- **Settings** shows the sample rate, the buffer (PipeWire's quantum), the share of each cycle the
+- **Settings** shows the sample rate, the buffer (PipeWire's quantum on Linux), the share of each cycle the
   engine needs, and how many buffers were dropped or late. The last number is counted by the engine
-  itself; `pw-top` shows PipeWire's own.
+  itself; on Linux, `pw-top` shows PipeWire's own.
 - **Switch automatically** under **Output devices** turns the profiles per device off without
   forgetting them.
 
@@ -158,6 +228,9 @@ before you select it. What happens next depends on how Kōon DSP was installed:
 3. Select **Generate equalizer**, then adjust the result under **Bands** if you like.
 4. Save it as a profile. Turn on **Use this profile for this device** to have it applied whenever
    this output is in use. Assignments for all outputs are under **Settings**.
+
+Kōon DSP remembers the last measurement, target and options, so you can go on where you left off. A
+profile only contains the resulting filters.
 
 Measurements above 10 kHz depend heavily on how the headphone sat on the rig. The correction therefore
 fades out there unless you turn that off.
@@ -211,8 +284,9 @@ spl1 *= right;
 - All operators of EEL2 are supported, as well as `loop`, `while`, functions with `local` and
   `instance`, memory such as `buffer[i]`, `memset`, `memcpy`, `rand` and the usual mathematical
   functions. FFT, strings, files and the filter functions built into JamesDSP are not.
-- The interface copies imported scripts to `~/.config/koondsp/liveprog`. Edit the copy and select
-  **Reload** to hear the result. Mistakes are shown with their line.
+- The interface copies imported scripts to `~/.config/koondsp/liveprog`, on Windows to
+  `%APPDATA%\koondsp\liveprog`. Edit the copy and select **Reload** to hear the result. Mistakes are
+  shown with their line.
 - A script that takes too long is stopped, and the sound passes without it. At 48 kHz, it may use
   about 6000 instructions per frame.
 
@@ -223,6 +297,8 @@ cargo run --release -p koondsp-liveprog --example check -- script.eel
 ```
 
 ## Building
+
+### Linux
 
 You need Rust 1.97 or newer, a C compiler, libclang, `pkg-config` and the headers of fontconfig and
 PipeWire:
@@ -243,6 +319,18 @@ scripts/build-deb.sh koondsp.deb
 ```
 
 The interface starts the engine next to it, unless one is running or the service is installed.
+
+### Windows
+
+You need Rust 1.97 or newer with the MSVC toolchain, the C++ build tools of Visual Studio and
+[Inno Setup 6](https://jrsoftware.org/isinfo.php). With `ISCC.exe` in the `PATH`:
+
+```powershell
+cargo build --release --locked -p koondsp-ui -p koondsp-apo
+ISCC.exe /DVersion=0.1.2 packaging\windows\koondsp.iss   # makes dist\KoonDSP-Setup.exe
+```
+
+### Checks and tools
 
 Checks that also run in CI:
 
@@ -269,6 +357,8 @@ scripts/render-icons.sh
 
 ## Architecture
 
+On Linux, a daemon owns the sound, and the interface is its client:
+
 ```mermaid
 flowchart LR
     ui["koondsp-ui<br>Slint interface"] -- "JSON over Unix socket" --> daemon["koondsp-daemon<br>systemd service or child process"]
@@ -284,21 +374,38 @@ flowchart LR
     daemon --> core
 ```
 
+Windows needs no daemon. The interface decides about the sound and leaves it in files, from which the
+engine in the audio service takes it. That is why the last sound plays on without the interface:
+
+```mermaid
+flowchart LR
+    ui["koondsp.exe<br>interface and session"] --> settings[("%APPDATA%\koondsp<br>TOML, WAV and EEL files")]
+    ui -- "sound.json, live.bin" --> bridge[("%ProgramData%\KoonDSP")]
+    bridge --> engine
+    engine -- "peaks, load" --> bridge
+    bridge --> ui
+    apps["Applications"] --> engine["audiodg.exe<br>koondsp_apo.dll with the DSP engine"] --> out["Output that was set up"]
+    ui -- "once, as administrator" --> registry[("Registry<br>effects of the output")]
+```
+
 | Crate | Contents |
 | --- | --- |
 | `koondsp-core` | Filters, effects, convolver, reverb, limiter, real-time engine, response calculation, preset import |
 | `koondsp-liveprog` | Compiler and real-time virtual machine for EEL scripts, and the included scripts |
 | `koondsp-autoeq` | Curve parsing, alignment and smoothing, bundled targets, Levenberg–Marquardt solver |
 | `koondsp-ipc` | Messages between interface and service, with a blocking client |
-| `koondsp-daemon` | PipeWire streams, output detection, profiles and settings |
+| `koondsp-daemon` | PipeWire streams, output detection, profiles and settings. On Windows, the interface uses the last two |
+| `koondsp-bridge` | Files through which interface and engine talk on Windows |
+| `koondsp-apo` | `koondsp_apo.dll`, the engine as an audio processing object for Windows |
+| `koondsp-windows` | Outputs, registry, audio service and administrator rights on Windows |
 | `koondsp-ui` | Interface, tray icon, engine start and autostart, themes, plot geometry and translations |
 
 ## Releasing
 
 Set `version` in the root `Cargo.toml`, add the release to
 `packaging/io.github.egehansimarikk.koondsp.metainfo.xml`, where the screenshot addresses contain it
-too, commit, and push a matching tag such as `v0.1.0`. GitHub Actions then builds the packages and
-publishes them with generated release notes.
+too, commit, and push a matching tag such as `v0.1.0`. GitHub Actions then builds the packages for
+Linux and the installer for Windows, and publishes them with generated release notes.
 
 ## License
 

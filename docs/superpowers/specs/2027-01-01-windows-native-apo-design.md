@@ -8,8 +8,9 @@ the sound, without a terminal.
 
 Everything below exists and has tests. On a real computer (build 26300, Realtek) the installer, attaching,
 rolling back and the engine in `audiodg.exe` work, so `DisableProtectedAudioDG` is still respected
-there. A preamp of -12 dB lowers the recorded output by 12.0 dB. Not tried yet: uninstalling, other
-devices, and a restart of Windows.
+there. A preamp of -12 dB lowers the recorded output by 12.0 dB. The engine plays on
+after a restart of Windows, and "Undo everything" and uninstalling leave the output clean. Not tried
+yet: other devices.
 
 Learned there:
 
@@ -74,5 +75,5 @@ dropped, because access from `audiodg.exe` was never verified.
 - Windows parts: `tray-icon`, `HKCU\...\Run`, named mutex and events for the single instance, `ureq`
   with `native-tls`. Updates only open the release page.
 - `packaging/windows/koondsp.iss` follows Neiro's script, with `PrivilegesRequired=admin`.
-- A temporary workflow builds and uploads the installer. Only a real computer can show whether
-  `audiodg.exe` loads the DLL.
+- A workflow of its own builds and uploads the installer, and the release workflow calls it. Only a
+  real computer can show whether `audiodg.exe` loads the DLL.
