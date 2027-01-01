@@ -141,11 +141,6 @@ RUN dnf install -y /tmp/koondsp.rpm && rm /tmp/koondsp.rpm \
 You need **Windows 11, 64-bit (x64)** and administrator rights. Download `KoonDSP-Setup.exe` from the
 [releases page](https://github.com/egehansimarikk/koondsp/releases).
 
-> [!NOTE]
-> The first release for Windows has not been published yet: those up to 0.1.2 contain packages for
-> Linux only. The next one will include the installer. Until then, you can
-> [build it yourself](#windows-1).
-
 1. Run `KoonDSP-Setup.exe`. It is not signed, so Windows may warn about an unknown publisher. The
    installer only copies files; your sound stays as it is.
 2. Open Kōon DSP and select **Set up…** next to your output under **Settings** > **Sound engine in
@@ -327,7 +322,7 @@ You need Rust 1.97 or newer with the MSVC toolchain, the C++ build tools of Visu
 
 ```powershell
 cargo build --release --locked -p koondsp-ui -p koondsp-apo
-ISCC.exe /DVersion=0.1.2 packaging\windows\koondsp.iss   # makes dist\KoonDSP-Setup.exe
+ISCC.exe /DVersion=0.1.3 packaging\windows\koondsp.iss   # makes dist\KoonDSP-Setup.exe
 ```
 
 ### Checks and tools

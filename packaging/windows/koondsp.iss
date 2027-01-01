@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ; Installer for Windows, made with Inno Setup 6 from the release build:
 ;   cargo build --release --locked -p koondsp-ui -p koondsp-apo
-;   ISCC /DVersion=0.1.2 packaging\windows\koondsp.iss
+;   ISCC /DVersion=0.1.3 packaging\windows\koondsp.iss
 ; /DBuild=... names another directory with the programs.
 ;
 ; It only copies files. The application itself changes the settings of the audio service, once the
