@@ -893,3 +893,90 @@ msgstr "Dahili hoparlörler"
 
 msgid "Other output"
 msgstr "Başka çıkış"
+
+msgid "Sound engine in Windows"
+msgstr "Windows'ta ses motoru"
+
+msgid "Windows itself processes the sound of the outputs chosen here, even while this application is closed. Setting one up briefly interrupts all sound and needs an administrator."
+msgstr "Burada seçilen çıkışların sesini, bu uygulama kapalıyken bile Windows'un kendisi işler. Kurulum bütün sesi kısa süre keser ve yönetici izni ister."
+
+msgid "No output is connected."
+msgstr "Bağlı çıkış yok."
+
+msgid "Not set up. Its sound stays as it is."
+msgstr "Kurulu değil. Sesi olduğu gibi kalır."
+
+msgid "Set up. The engine is loaded and runs at {} kHz."
+msgstr "Kurulu. Motor yüklü ve {} kHz'de çalışıyor."
+
+msgid "Set up, but not loaded yet. Play something, or else restart Windows."
+msgstr "Kurulu, ama henüz yüklenmedi. Bir şey çalın; olmazsa Windows'u yeniden başlatın."
+
+msgid "Undo"
+msgstr "Geri al"
+
+msgid "Set up…"
+msgstr "Kur…"
+
+msgid "Working. Windows may ask for permission."
+msgstr "Çalışıyor. Windows izin isteyebilir."
+
+msgid "The audio service accepts effects that Microsoft has not signed."
+msgstr "Ses hizmeti, Microsoft'un imzalamadığı efektleri de kabul ediyor."
+
+msgid "The audio service only accepts effects that Microsoft has signed."
+msgstr "Ses hizmeti yalnızca Microsoft'un imzaladığı efektleri kabul ediyor."
+
+msgid "Undo everything"
+msgstr "Her şeyi geri al"
+
+msgid "Uninstall…"
+msgstr "Kaldır…"
+
+msgid "Installed with KoonDSP-Setup.exe."
+msgstr "KoonDSP-Setup.exe ile kuruldu."
+
+msgid "Allow unsigned effects?"
+msgstr "İmzasız efektlere izin ver?"
+
+msgid "Replace the existing effect?"
+msgstr "Var olan efekt değişsin mi?"
+
+msgid "Microsoft has not signed this engine, so Windows only loads it with the protection of its audio service turned off. This holds for the whole computer: any program with administrator rights can then place code there, and some copy-protected media may refuse to play. “Undo everything” turns the protection on again."
+msgstr "Bu motoru Microsoft imzalamadı; Windows onu ancak ses hizmetinin koruması kapalıyken yükler. Bu, bütün bilgisayar için geçerlidir: yönetici haklarına sahip her program oraya kod yerleştirebilir ve kopya korumalı bazı içerikler çalmayabilir. “Her şeyi geri al” korumayı yeniden açar."
+
+msgid "This output already has an effect of its manufacturer where the engine has to go. It will not play until you choose “Undo”."
+msgstr "Motorun yerleşmesi gereken yerde bu çıkışın üreticisine ait bir efekt var. “Geri al” seçilene kadar o efekt çalışmaz."
+
+msgid "Allow"
+msgstr "İzin ver"
+
+msgid "Start with Windows"
+msgstr "Windows ile başlat"
+
+msgid "Waits in the tray and switches profiles with the output. The sound is processed either way."
+msgstr "Tepside bekler ve çıkış değişince profili değiştirir. Ses her durumda işlenir."
+
+msgid "The output in use is not set up."
+msgstr "Kullanılan çıkış kurulu değil."
+
+msgid "Set up. Windows has loaded the engine."
+msgstr "Kuruldu. Windows motoru yükledi."
+
+msgid "The settings of Windows are as they were before."
+msgstr "Windows ayarları eski hâline döndü."
+
+msgid "Set up, but Windows has not loaded the engine. Restart the computer."
+msgstr "Kuruldu, ama Windows motoru yüklemedi. Bilgisayarı yeniden başlatın."
+
+msgid "The output did not play any more, so everything was undone."
+msgstr "Çıkış artık ses vermediği için her şey geri alındı."
+
+msgid "Windows could not be changed: {}"
+msgstr "Windows ayarları değiştirilemedi: {}"
+
+msgid "Set up this output…"
+msgstr "Bu çıkışı kur…"
+
+msgid "This output is not set up"
+msgstr "Bu çıkış kurulu değil"

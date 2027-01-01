@@ -11,11 +11,13 @@ use std::{
     error::Error,
     fmt, fs,
     io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -37,6 +39,8 @@ pub enum InstallMethod {
     Archive,
     /// Updates come from the software center, and the sandbox has no network.
     Flatpak,
+    /// By the installer for Windows.
+    WindowsSetup,
     /// Such as a build from source.
     Unknown,
 }
@@ -84,6 +88,10 @@ impl InstallMethod {
     /// Detects how the running program was installed. `program` is its path as it was at the
     /// start, because an update replaces the file.
     pub fn of(program: &Path) -> Self {
+        #[cfg(windows)]
+        if uninstaller(program).is_some() {
+            return Self::WindowsSetup;
+        }
         Self::detect(&Surroundings {
             program: program.to_owned(),
             is_flatpak: crate::autostart::is_flatpak(),
@@ -104,6 +112,7 @@ impl InstallMethod {
             Self::Rpm => Some(".rpm"),
             Self::AppImage => Some(".AppImage"),
             Self::Archive => Some(".tar.gz"),
+            Self::WindowsSetup => Some("Setup.exe"),
             Self::Flatpak | Self::Unknown => None,
         }
     }
@@ -118,9 +127,16 @@ impl InstallMethod {
             Self::Rpm => Some(format!("sudo dnf install ./{file}")),
             Self::Archive => Some(format!("sudo tar -C / -xzf {file}")),
             Self::AppImage => Some(format!("chmod +x {file}")),
-            Self::Flatpak | Self::Unknown => None,
+            Self::WindowsSetup | Self::Flatpak | Self::Unknown => None,
         }
     }
+}
+
+/// The program that removes this one, if the installer has left one next to it.
+#[cfg(windows)]
+pub fn uninstaller(program: &Path) -> Option<PathBuf> {
+    let file = program.with_file_name("unins000.exe");
+    file.is_file().then_some(file)
 }
 
 /// For a shell, if necessary.
@@ -175,9 +191,14 @@ impl Release {
             "aarch64" => &["aarch64", "arm64"],
             _ => &[],
         };
+        let fits = |file: &str| match method {
+            // There is only one for Windows.
+            InstallMethod::WindowsSetup => architecture == "x86_64",
+            _ => names.iter().any(|name| file.contains(name)),
+        };
         self.assets.iter().find(|asset| {
             asset.name.ends_with(suffix)
-                && names.iter().any(|name| asset.name.contains(name))
+                && fits(&asset.name)
                 && is_plain_name(&asset.name)
                 && is_from_the_repository(&asset.browser_download_url)
         })
@@ -282,7 +303,16 @@ fn file(error: io::Error) -> UpdateError {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder();
+    // Uses what Windows has and keeps up to date.
+    #[cfg(windows)]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    config
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(600)))
@@ -378,11 +408,15 @@ fn expected_checksum(
 /// A directory that only this user can write to, under a name that nobody has taken.
 fn private_directory(parent: &Path) -> io::Result<PathBuf> {
     let mut error = io::Error::from(io::ErrorKind::AlreadyExists);
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    // Readable for all, or apt cannot drop its privileges to read the package.
+    #[cfg(unix)]
+    builder.mode(0o755);
     for number in 0..100 {
         let name = format!("{PACKAGE}-update-{}-{number}", std::process::id());
         let dir = parent.join(name);
-        // Readable for all, or apt cannot drop its privileges to read the package.
-        match fs::DirBuilder::new().mode(0o755).create(&dir) {
+        match builder.create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) => error = e,
         }
@@ -391,12 +425,11 @@ fn private_directory(parent: &Path) -> io::Result<PathBuf> {
 }
 
 fn save(mut from: impl Read, path: &Path, expected: Option<&str>) -> Result<(), UpdateError> {
-    let mut to = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(path)
-        .map_err(file)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o644);
+    let mut to = options.open(path).map_err(file)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
@@ -498,6 +531,16 @@ pub fn restart_service() -> io::Result<()> {
 ///
 /// # Errors
 /// Fails if the desktop cannot be asked to.
+#[cfg(windows)]
+pub fn open_page(url: &str) -> io::Result<()> {
+    koondsp_windows::open(url).map_err(io::Error::other)
+}
+
+/// Shows a page in the browser of the user.
+///
+/// # Errors
+/// Fails if the desktop cannot be asked to.
+#[cfg(unix)]
 pub fn open_page(url: &str) -> io::Result<()> {
     let mut child = Command::new("xdg-open").arg(url).spawn()?;
     // Waited for elsewhere, or it would stay behind as a zombie.
@@ -525,6 +568,7 @@ pub fn print_check(program: &Path) -> Result<(), UpdateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     /// Detects with these answers of the package managers.
@@ -588,6 +632,7 @@ mod tests {
             "koondsp-0.2.0-x86_64.deb",
             "koondsp-0.2.0-x86_64.rpm",
             "koondsp-0.2.0-x86_64.tar.gz",
+            "KoonDSP-Setup.exe",
             "SHA256SUMS",
         ]
         .map(asset)
@@ -614,6 +659,7 @@ mod tests {
                 Some("koondsp-0.2.0-x86_64.AppImage"),
             ),
             (InstallMethod::Archive, Some("koondsp-0.2.0-x86_64.tar.gz")),
+            (InstallMethod::WindowsSetup, Some("KoonDSP-Setup.exe")),
             (InstallMethod::Unknown, None),
             (InstallMethod::Flatpak, None),
         ] {
@@ -624,6 +670,7 @@ mod tests {
             Some("koondsp-0.2.0-aarch64.deb")
         );
         assert_eq!(name(InstallMethod::Deb, "riscv64"), None);
+        assert_eq!(name(InstallMethod::WindowsSetup, "aarch64"), None);
     }
 
     #[test]
@@ -686,6 +733,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_package_is_installed_through_pkexec() {
         let dir = tempfile::tempdir().unwrap();

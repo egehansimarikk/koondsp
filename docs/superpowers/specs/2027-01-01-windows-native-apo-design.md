@@ -6,8 +6,16 @@ the sound, without a terminal.
 
 ## Status
 
-Only `crates/koondsp-bridge` has been started: `live.rs` (mapped status file) works and is tested.
-Everything below is a decision, not existing code.
+Everything below exists and has tests. On a real computer (build 26300, Realtek) the installer, attaching,
+rolling back and the engine in `audiodg.exe` work, so `DisableProtectedAudioDG` is still respected
+there. A preamp of -12 dB lowers the recorded output by 12.0 dB. Not tried yet: uninstalling, other
+devices, and a restart of Windows.
+
+Learned there:
+
+- The threads of `audiodg.exe` have 512 KB of stack, so the engine is created on a thread of our own.
+- Services of manufacturers depend on `Audiosrv`, which cannot be stopped before them.
+- An effect after ours may level the volume by itself and so undo part of a change.
 
 ## Fixed requirements
 
@@ -21,12 +29,12 @@ Everything below is a decision, not existing code.
 
 ## Crates
 
-- `koondsp-bridge` (portable, tested on Linux): still needs `sound.rs` (snapshot), `publisher.rs`
-  (application side), `processor.rs` (engine side), `loaded.rs` (proof of loading).
+- `koondsp-bridge` (portable): `sound.rs` (snapshot), `publisher.rs` (application side),
+  `processor.rs` (engine side), `live.rs` (mapped status file), `loaded.rs` (proof of loading).
 - `koondsp-apo` (`cdylib`, `koondsp_apo.dll`): hand-written COM object, because the `windows` crate's
   `implement` has no aggregation. CLSID `{899A9DF0-6804-4BBC-81F7-F66ABC9A670E}`.
 - `koondsp-windows`: devices, registry, service restart, elevation.
-- `koondsp-daemon` becomes library and binary. On Windows, `Session` runs inside the interface.
+- `koondsp-daemon` is library and binary. On Windows, `Session` runs inside the interface.
 
 ## Bridge
 
@@ -57,7 +65,7 @@ dropped, because access from `audiodg.exe` was never verified.
 - Backup per value under `HKLM\SOFTWARE\KoonDSP`, which only administrators can write to. Restore
   touches a slot only while it is still ours.
 - On access denied, use the backup/restore privileges with `REG_OPTION_BACKUP_RESTORE`.
-- Restart `Audiosrv`, then play a silent shared stream. Roll back if the device worked before and no
+- Restart `Audiosrv` with the services that depend on it, then play a silent shared stream. Roll back if the device worked before and no
   longer does; suggest a restart of Windows if the DLL was not loaded.
 
 ## Interface and installer

@@ -5,6 +5,8 @@
 //! Needs `pipewire`, `wireplumber` 0.5 or later and the PipeWire command line tools:
 //! `cargo test -p koondsp-daemon --test pipewire -- --ignored`
 
+#![cfg(unix)]
+
 use std::{
     f64::consts::TAU,
     fs,

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Interface preferences, stored in `~/.config/koondsp/ui.toml`.
+//! Interface preferences, stored in `~/.config/koondsp/ui.toml`, on Windows below `%APPDATA%`.
 
-use std::{env, fs, io, path::PathBuf};
+#[cfg(unix)]
+use std::env;
+use std::{fs, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,16 @@ impl Language {
         }
     }
 
+    #[cfg(windows)]
+    fn from_environment() -> Self {
+        if koondsp_windows::is_turkish() {
+            Self::Turkish
+        } else {
+            Self::English
+        }
+    }
+
+    #[cfg(unix)]
     fn from_environment() -> Self {
         // An empty variable counts as unset in POSIX.
         let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
@@ -205,6 +217,7 @@ mod tests {
             include_str!("../ui/liveprog.slint"),
             include_str!("../ui/overview.slint"),
             include_str!("../ui/plot.slint"),
+            include_str!("../ui/setup.slint"),
             include_str!("../ui/studio.slint"),
             include_str!("../ui/updates.slint"),
             include_str!("../ui/widgets.slint"),

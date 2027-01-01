@@ -31,7 +31,7 @@ use pipewire::{
 use koondsp_core::calibration::HARDWARE_ID;
 use koondsp_ipc::OutputKind;
 
-use crate::session::Output;
+use koondsp_daemon::session::Output;
 
 /// Switching devices takes PipeWire several steps. Waiting for them to finish avoids passing
 /// through states that only exist for an instant.

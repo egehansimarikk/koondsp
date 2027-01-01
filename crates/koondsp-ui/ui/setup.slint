@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// For which outputs the audio service of Windows loads the engine.
+
+import { Theme } from "theme.slint";
+import { Backend } from "backend.slint";
+import { Button, ButtonStyle, Card, Label } from "widgets.slint";
+
+export component SetupCard inherits Card {
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        Label { text: @tr("Sound engine in Windows"); font-size: Theme.title; font-weight: 600; }
+        Label {
+            text: @tr("Windows itself processes the sound of the outputs chosen here, even while this application is closed. Setting one up briefly interrupts all sound and needs an administrator.");
+            color: Theme.scheme.on-surface-variant;
+            wrap: word-wrap;
+        }
+        if Backend.setup-devices.length == 0: Label {
+            text: @tr("No output is connected.");
+            color: Theme.scheme.on-surface-variant;
+        }
+        for device[i] in Backend.setup-devices: HorizontalLayout {
+            spacing: 14px;
+            height: 44px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("icons/headphones.svg");
+                    width: 24px;
+                    height: 24px;
+                    colorize: device.active ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Label { text: device.label; }
+                Label {
+                    text: !device.attached ? @tr("Not set up. Its sound stays as it is.")
+                        : device.rate > 0 ? @tr("Set up. The engine is loaded and runs at {} kHz.", device.rate.to-fixed(1))
+                        : @tr("Set up, but not loaded yet. Play something, or else restart Windows.");
+                    color: device.attached && device.rate > 0 ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+                    font-size: Theme.label;
+                    accessible-live-region: polite;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: device.attached ? @tr("Undo") : @tr("Set up…");
+                    style: device.attached ? ButtonStyle.tonal : ButtonStyle.filled;
+                    enabled: !Backend.setup-busy;
+                    clicked => {
+                        if device.attached {
+                            Backend.setup-restore(i);
+                        } else {
+                            Backend.setup-attach(i);
+                        }
+                    }
+                }
+            }
+        }
+        Label {
+            text: Backend.setup-busy ? @tr("Working. Windows may ask for permission.")
+                : Backend.setup-unprotected ? @tr("The audio service accepts effects that Microsoft has not signed.")
+                : @tr("The audio service only accepts effects that Microsoft has signed.");
+            color: Theme.scheme.on-surface-variant;
+            font-size: Theme.label;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: @tr("Undo everything");
+                enabled: !Backend.setup-busy;
+                clicked => { Backend.setup-restore(-1); }
+            }
+            if Backend.setup-can-uninstall: Button {
+                text: @tr("Uninstall…");
+                style: ButtonStyle.text;
+                enabled: !Backend.setup-busy;
+                clicked => { Backend.uninstall(); }
+            }
+        }
+    }
+}

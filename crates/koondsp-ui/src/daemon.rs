@@ -5,7 +5,6 @@ use std::{
     cell::Cell,
     collections::VecDeque,
     io,
-    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -15,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use koondsp_ipc::{Client, ErrorKind, Health, Meters, Request, Response, State};
+use koondsp_ipc::{ErrorKind, Health, Meters, Request, Response, State};
 
 /// How often meters and changes made elsewhere are read.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -23,6 +22,32 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// How often a missing daemon is looked for.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Somebody who answers requests: the daemon, or what takes its place.
+pub trait Connection {
+    /// # Errors
+    /// Fails if the other side is gone.
+    fn request(&mut self, request: &Request) -> io::Result<Response>;
+}
+
+#[cfg(unix)]
+impl Connection for koondsp_ipc::Client {
+    fn request(&mut self, request: &Request) -> io::Result<Response> {
+        Self::request(self, request)
+    }
+}
+
+/// Looks for the daemon. Called from time to time while there is none.
+pub type Connect = Box<dyn FnMut() -> io::Result<Box<dyn Connection>> + Send>;
+
+/// Expects the daemon, sooner or later, to listen at `socket`.
+#[cfg(unix)]
+pub fn listening_at(socket: Option<std::path::PathBuf>) -> Connect {
+    Box::new(move || {
+        let socket = socket.as_deref().ok_or(io::ErrorKind::NotFound)?;
+        Ok(Box::new(koondsp_ipc::Client::connect(socket)?))
+    })
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -50,16 +75,15 @@ pub struct Link {
 }
 
 impl Link {
-    /// Starts the thread and returns the receiver for its events. The daemon is expected, sooner
-    /// or later, to listen at `socket`.
-    pub fn start(socket: Option<PathBuf>) -> (Self, async_channel::Receiver<Event>) {
+    /// Starts the thread and returns the receiver for its events.
+    pub fn start(connect: Connect) -> (Self, async_channel::Receiver<Event>) {
         let (requests, request_receiver) = mpsc::channel();
         let (events, event_receiver) = async_channel::unbounded();
         let is_hidden = Arc::new(AtomicBool::new(false));
         let hidden = Arc::clone(&is_hidden);
         thread::spawn(move || {
             let worker = Worker {
-                socket,
+                connect,
                 events,
                 client: None,
                 revision: 0,
@@ -113,9 +137,9 @@ impl Link {
 struct Closed;
 
 struct Worker {
-    socket: Option<PathBuf>,
+    connect: Connect,
     events: async_channel::Sender<Event>,
-    client: Option<Client>,
+    client: Option<Box<dyn Connection>>,
     /// Of the state that was passed on last.
     revision: u64,
     pending: VecDeque<Request>,
@@ -186,8 +210,7 @@ impl Worker {
     /// Connects if necessary, delivers what is pending and reads what is new.
     fn synchronise(&mut self) -> io::Result<Result<(), Closed>> {
         if self.client.is_none() {
-            let socket: &Path = self.socket.as_deref().ok_or(io::ErrorKind::NotFound)?;
-            self.client = Some(Client::connect(socket)?);
+            self.client = Some((self.connect)()?);
             // Differs from that of every real state.
             self.revision = 0;
         }
@@ -236,8 +259,6 @@ impl Worker {
 mod tests {
     use super::*;
     use koondsp_core::Preset;
-    use koondsp_ipc::{read_message, transport, write_message};
-    use std::io::BufReader;
 
     fn preset(preamp_db: f64) -> Request {
         Request::SetPreset {
@@ -250,6 +271,7 @@ mod tests {
     }
 
     /// Waits for the next event that is not about meters.
+    #[cfg(unix)]
     fn next(events: &async_channel::Receiver<Event>) -> Event {
         loop {
             match events.recv_blocking().unwrap() {
@@ -259,8 +281,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn follows_the_daemon_and_delivers_requests() {
+        use koondsp_ipc::{read_message, transport, write_message};
+        use std::io::BufReader;
+
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let listener = transport::listen(&socket).unwrap();
@@ -310,7 +336,7 @@ mod tests {
             }
         });
 
-        let (link, events) = Link::start(Some(socket));
+        let (link, events) = Link::start(listening_at(Some(socket)));
         let Event::State { state, handled } = next(&events) else {
             panic!("the state must come first");
         };
@@ -339,7 +365,7 @@ mod tests {
     fn only_the_latest_settings_wait_for_the_daemon() {
         let (events, _receiver) = async_channel::unbounded();
         let mut worker = Worker {
-            socket: None,
+            connect: Box::new(|| Err(io::ErrorKind::NotFound.into())),
             events,
             client: None,
             revision: 0,

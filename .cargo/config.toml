@@ -1,0 +1,4 @@
+# The audio service loads `koondsp_apo.dll` into a process where the redistributable C runtime may be
+# missing.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

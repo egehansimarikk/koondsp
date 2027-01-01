@@ -16,7 +16,7 @@ use slint::{
 };
 
 use crate::{
-    AppWindow, Backend, Dialog,
+    AppWindow, Backend, Dialog, SetupDevice,
     app::App,
     daemon::Event,
     settings::{Language, Settings},
@@ -117,6 +117,28 @@ async fn shoot(ui: &AppWindow, app: &Rc<App>, dir: &Path) -> Result<(), Box<dyn 
         save(ui, &dir.join(format!("{name}-small.png")))?;
     }
 
+    // As on Windows.
+    for (language, code) in ["en", "tr"].iter().enumerate() {
+        backend.invoke_set_language(language as i32);
+        show_windows(&backend);
+        for (name, page) in [("windows", 9), ("windows-overview", 0)] {
+            ui.set_page(page);
+            backend.set_daemon_has_audio(page != 0);
+            settle().await;
+            save(ui, &dir.join(format!("{name}-{code}.png")))?;
+        }
+        for (dialog, name) in [
+            (Dialog::AllowUnsigned, "allow-unsigned"),
+            (Dialog::ReplaceEffect, "replace-effect"),
+        ] {
+            backend.set_dialog(dialog);
+            settle().await;
+            save(ui, &dir.join(format!("{name}-{code}.png")))?;
+            backend.set_dialog(Dialog::None);
+        }
+    }
+    backend.set_on_windows(false);
+
     // A script with a mistake.
     ui.set_page(7);
     show_broken_script(app);
@@ -159,6 +181,23 @@ fn click(ui: &AppWindow, position: LogicalPosition) {
     ] {
         ui.window().dispatch_event(event);
     }
+}
+
+fn show_windows(backend: &Backend<'_>) {
+    let device = |label: &str, active, attached, rate| SetupDevice {
+        label: label.into(),
+        active,
+        attached,
+        rate,
+    };
+    let devices = [
+        device("Speakers (Realtek(R) Audio)", true, true, 48.0),
+        device("USB DAC", false, true, 0.0),
+        device("Wireless headphones", false, false, 0.0),
+    ];
+    backend.set_on_windows(true);
+    backend.set_setup_devices(devices.as_slice().into());
+    backend.set_setup_can_uninstall(true);
 }
 
 fn show_factory_preset(app: &App) {

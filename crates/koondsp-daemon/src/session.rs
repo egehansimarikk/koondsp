@@ -8,11 +8,13 @@
 
 use std::{
     collections::BTreeMap,
+    io,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use koondsp_bridge::publisher::Publisher;
 use koondsp_core::{
     Preset,
     effects::Liveprog,
@@ -20,8 +22,10 @@ use koondsp_core::{
     player::{Player, Sound},
 };
 use koondsp_ipc::{
-    AudioStatus, Calibration, Device, Health, Meters, OutputKind, Request, Response, State,
+    AudioStatus, Calibration, Device, ErrorKind, Health, Meters, OutputKind, Request, Response,
+    ScriptError, State,
 };
+use koondsp_liveprog::ErrorKind as ScriptProblem;
 
 use crate::{
     health::{self, Monitor},
@@ -66,6 +70,17 @@ pub struct Session {
     compare: bool,
     monitor: Arc<Monitor>,
     health: health::Reader,
+    remote: Option<Remote>,
+}
+
+/// Engines in another process, which play what is published. The player still looks at the sound,
+/// because clients want to know what it consists of.
+#[derive(Debug)]
+struct Remote {
+    publisher: Publisher,
+    script_failure: Option<ScriptProblem>,
+    /// Why the last change has not reached them.
+    error: Option<io::Error>,
 }
 
 impl Session {
@@ -86,6 +101,7 @@ impl Session {
             compare: false,
             monitor: Arc::default(),
             health: health::Reader::default(),
+            remote: None,
         };
         session.apply_sound_for_output();
         session
@@ -99,6 +115,19 @@ impl Session {
         engine
     }
 
+    /// Lets engines in another process play the sound, now and whenever it changes. Until the
+    /// outputs are known, the sound is not yet the right one.
+    pub fn publish_to(&mut self, publisher: Publisher) {
+        // What has gathered while nobody was looking is no news.
+        let _ = publisher.live().take_peaks();
+        self.remote = Some(Remote {
+            publisher,
+            script_failure: None,
+            error: None,
+        });
+        self.update_engine();
+    }
+
     /// Where the real-time thread reports how it is doing.
     pub fn monitor(&self) -> Arc<Monitor> {
         Arc::clone(&self.monitor)
@@ -109,7 +138,8 @@ impl Session {
             self.audio = status;
             self.revision += 1;
         }
-        if status == AudioStatus::Unavailable {
+        // Engines in another process come and go without the outputs.
+        if status == AudioStatus::Unavailable && self.remote.is_none() {
             self.player.disconnect();
             self.set_outputs(Vec::new(), None);
         }
@@ -180,9 +210,25 @@ impl Session {
         self.changed();
     }
 
+    /// Like [`Self::respond`], with errors in the form in which clients expect them.
+    pub fn answer(&mut self, request: Request) -> Response {
+        self.respond(request).unwrap_or_else(|e| Response::Error {
+            kind: match e {
+                StoreError::InvalidName(_) => ErrorKind::InvalidName,
+                StoreError::NameTaken(_) => ErrorKind::NameTaken,
+                StoreError::NotFound(_) => ErrorKind::NotFound,
+                StoreError::Impulse(_) => ErrorKind::InvalidImpulse,
+                StoreError::NoScript => ErrorKind::InvalidScript,
+                _ => ErrorKind::Other,
+            },
+            message: e.to_string(),
+        })
+    }
+
     pub fn respond(&mut self, request: Request) -> Result<Response, StoreError> {
         match request {
             Request::Poll => {
+                self.follow_remote();
                 // Clients learn of it as of any other change.
                 if self.player.notice_script_failure() {
                     self.revision += 1;
@@ -231,7 +277,7 @@ impl Session {
             Request::ImportImpulse { path } => {
                 let name = self.store.import_impulse(Path::new(&path))?;
                 // It may have been missing until now.
-                self.player.forget_impulse(&name);
+                self.forget_impulse(&name);
                 let mut preset = self.preset.clone();
                 preset.effects.convolver.enabled = true;
                 preset.effects.convolver.impulse = Some(name);
@@ -239,13 +285,13 @@ impl Session {
             }
             Request::DeleteImpulse { name } => {
                 self.store.delete_impulse(&name)?;
-                self.player.forget_impulse(&name);
+                self.forget_impulse(&name);
                 self.revision += 1;
                 self.update_engine();
             }
             Request::ImportScript { path } => {
                 let name = self.store.import_script(Path::new(&path))?;
-                self.player.forget_script(&name);
+                self.forget_script(&name);
                 let mut preset = self.preset.clone();
                 preset.effects.liveprog = Liveprog {
                     enabled: true,
@@ -256,17 +302,23 @@ impl Session {
             }
             Request::DeleteScript { name } => {
                 self.store.delete_script(&name)?;
-                self.player.forget_script(&name);
+                self.forget_script(&name);
                 self.revision += 1;
                 self.update_engine();
             }
             Request::ReloadScript => {
-                if let Some(name) = &self.preset.effects.liveprog.script {
-                    self.player.forget_script(name);
+                if let Some(name) = self.preset.effects.liveprog.script.clone() {
+                    self.forget_script(&name);
                 }
                 self.revision += 1;
                 self.update_engine();
             }
+        }
+        if let Some(remote) = &mut self.remote
+            && let Some(source) = remote.error.take()
+        {
+            let path = remote.publisher.directory().to_owned();
+            return Err(StoreError::Io { path, source });
         }
         Ok(Response::State {
             state: Box::new(self.snapshot()?),
@@ -334,7 +386,10 @@ impl Session {
             scripts: self.store.scripts()?,
             script: self.player.script().map(|status| koondsp_ipc::Script {
                 metadata: status.metadata,
-                error: status.error,
+                error: status.error.or_else(|| {
+                    let failure = self.remote.as_ref()?.script_failure?;
+                    Some(ScriptError::general(failure))
+                }),
             }),
             output_kind: self.output_kind(),
             calibration: self.active_calibration(),
@@ -484,16 +539,58 @@ impl Session {
             is_calibrated: self.active_calibration().is_some_and(|c| c.enabled),
         };
         self.player.update(&sound, &self.store);
+        if let Some(remote) = &mut self.remote {
+            let result = remote.publisher.publish(&sound, &self.store);
+            remote.error = result.err();
+        }
+    }
+
+    fn forget_impulse(&mut self, name: &str) {
+        self.player.forget_impulse(name);
+        if let Some(remote) = &mut self.remote {
+            remote.publisher.forget_impulse(name);
+        }
+    }
+
+    fn forget_script(&mut self, name: &str) {
+        self.player.forget_script(name);
+        if let Some(remote) = &mut self.remote {
+            remote.publisher.forget_script(name);
+        }
+    }
+
+    /// Shows engines in another process that somebody is here, and takes note of what they report.
+    fn follow_remote(&mut self) {
+        let Some(remote) = &mut self.remote else {
+            return;
+        };
+        let live = remote.publisher.live();
+        live.beat_application();
+        let sample_rate = live.cycles().sample_rate;
+        let failure = remote.publisher.script_failure();
+        if remote.script_failure != failure {
+            remote.script_failure = failure;
+            self.revision += 1;
+        }
+        if sample_rate > 0 {
+            self.set_sample_rate(sample_rate);
+        }
     }
 
     fn read_meters(&mut self) -> Meters {
         let is_recent = |read: Instant| read.elapsed() < METER_INTERVAL;
         if !self.meters_read.is_some_and(is_recent) {
-            let peaks = self.player.take_peaks();
+            let (peaks, match_gain_db) = match &self.remote {
+                Some(remote) => {
+                    let live = remote.publisher.live();
+                    (live.take_peaks(), live.match_gain_db())
+                }
+                None => (self.player.take_peaks(), self.player.match_gain_db()),
+            };
             self.meters = Meters {
                 input: peaks.input,
                 output: peaks.output,
-                match_gain_db: self.player.match_gain_db(),
+                match_gain_db,
             };
             self.meters_read = Some(Instant::now());
         }
@@ -501,13 +598,17 @@ impl Session {
     }
 
     fn read_health(&mut self) -> Health {
-        self.health.read(&self.monitor)
+        match &self.remote {
+            Some(remote) => self.health.read_remote(remote.publisher.live()),
+            None => self.health.read(&self.monitor),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use koondsp_bridge::{live::Live, processor::Processor};
     use koondsp_core::{Filter, FilterKind, factory};
     use koondsp_liveprog::ErrorKind;
     use tempfile::TempDir;
@@ -1105,6 +1206,62 @@ mod tests {
         assert!(level() > processed);
         assert!(!ask(&mut s, Request::SetCompare { enabled: false }).compare);
         assert_eq!(level(), processed);
+    }
+
+    #[test]
+    fn engines_in_another_process_play_report_and_fail_like_our_own() {
+        let (dir, mut s) = prepared();
+        let bridge = dir.path().join("bridge");
+        std::fs::create_dir(&bridge).unwrap();
+        s.publish_to(Publisher::open(&bridge).unwrap());
+        let live = Arc::new(Live::open(&bridge).unwrap());
+        let (mut processor, mut engine) = Processor::new(&bridge, Arc::clone(&live), 48_000);
+        let mut level_db = |processor: &mut Processor| {
+            processor.poll(Instant::now());
+            let mut last = 0.0;
+            for _ in 0..20 {
+                engine.process(48_000.0, 4800, |_| [0.5; 2], |_, [l, _]| last = l);
+            }
+            (f64::from(last) / 0.5).log10() * 20.0
+        };
+        assert!((level_db(&mut processor) + 9.0).abs() < 0.01);
+        ask(&mut s, Request::SetPreset { preset: sound(3.0) });
+        assert!((level_db(&mut processor) + 3.0).abs() < 0.01);
+        // The outputs are still there without an engine.
+        s.set_audio_status(AudioStatus::Unavailable);
+        assert_eq!(state(&mut s).devices.len(), 1);
+
+        live.record(96_000, 960, Duration::from_millis(1));
+        let beats = live.application_beats();
+        let Response::Live { health, .. } = s.answer(Request::Poll) else {
+            panic!("no health");
+        };
+        assert_ne!(live.application_beats(), beats);
+        assert!(health.is_active && health.sample_rate == 96_000 && health.quantum == 960);
+
+        let file = dir.path().join("Slow.eel");
+        std::fs::write(&file, "@sample\nwhile(1);").unwrap();
+        let import = Request::ImportScript {
+            path: file.to_str().unwrap().into(),
+        };
+        let before = ask(&mut s, import);
+        assert_eq!(before.script.unwrap().error, None);
+        level_db(&mut processor);
+        processor.poll(Instant::now());
+        s.respond(Request::Poll).unwrap();
+        let after = state(&mut s);
+        assert!(after.revision > before.revision);
+        let error = after.script.unwrap().error.unwrap();
+        assert_eq!(error.kind, ErrorKind::TooSlow);
+
+        // Nobody must believe that a change has arrived if it has not.
+        drop((processor, live));
+        s.remote.as_mut().unwrap().error = Some(io::ErrorKind::StorageFull.into());
+        assert!(matches!(
+            s.answer(Request::GetState),
+            Response::Error { .. }
+        ));
+        state(&mut s);
     }
 
     #[test]

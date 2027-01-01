@@ -545,7 +545,8 @@ impl App {
         });
     }
 
-    /// Whether the user asked to start the new version.
+    /// Whether the user asked to start the new version. On Windows, its installer does that.
+    #[cfg(unix)]
     pub fn wants_restart(&self) -> bool {
         self.restart.get()
     }
@@ -767,6 +768,12 @@ impl App {
                 Backend::get(&ui).set_tray_available(is_available);
             }
         }
+    }
+
+    /// Leaves the window, which has not been shown yet, in the tray.
+    #[cfg(windows)]
+    pub fn start_hidden(&self) {
+        self.set_visible(false);
     }
 
     fn set_visible(&self, is_visible: bool) {
@@ -1279,6 +1286,9 @@ impl App {
                     self.send(Request::DeleteScript { name });
                 }
             }
+            (Dialog::AllowUnsigned | Dialog::ReplaceEffect, _) => {
+                Backend::get(&ui).invoke_setup_confirmed(dialog);
+            }
             (Dialog::Discard, _) => {
                 let wanted = self.model.borrow_mut().wanted_profile.take();
                 if let Some(name) = wanted {
@@ -1299,7 +1309,7 @@ impl App {
         });
     }
 
-    fn show_dialog(&self, dialog: Dialog) {
+    pub fn show_dialog(&self, dialog: Dialog) {
         if let Some(ui) = self.ui.upgrade() {
             Backend::get(&ui).set_dialog(dialog);
         }
@@ -1795,7 +1805,7 @@ impl App {
         }
     }
 
-    fn notify(&self, notice: Notice, detail: &str, count: usize) {
+    pub fn notify(&self, notice: Notice, detail: &str, count: usize) {
         let Some(ui) = self.ui.upgrade() else { return };
         let backend = Backend::get(&ui);
         backend.set_notice_detail(detail.into());
@@ -2229,6 +2239,7 @@ const fn install_kind(method: InstallMethod) -> InstallKind {
         InstallMethod::AppImage => InstallKind::AppImage,
         InstallMethod::Archive => InstallKind::Archive,
         InstallMethod::Flatpak => InstallKind::Flatpak,
+        InstallMethod::WindowsSetup => InstallKind::WindowsSetup,
         InstallMethod::Unknown => InstallKind::Unknown,
     }
 }
@@ -2262,7 +2273,7 @@ fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>
     }
 }
 
-fn quit() {
+pub fn quit() {
     report(slint::quit_event_loop());
 }
 
@@ -2360,7 +2371,7 @@ async fn read_text(path: PathBuf) -> io::Result<String> {
     .await
 }
 
-fn spawn(future: impl Future<Output = ()> + 'static) {
+pub fn spawn(future: impl Future<Output = ()> + 'static) {
     if let Err(e) = slint::spawn_local(future) {
         eprintln!("koondsp-ui: cannot run background task: {e}");
     }
@@ -2482,6 +2493,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn autostart_shows_what_was_achieved() {
         let (ui, app) = start(Language::English);
         let backend = Backend::get(&ui);

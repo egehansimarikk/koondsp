@@ -22,6 +22,7 @@ export component UpdateCard inherits Card {
                 : Backend.install-kind == InstallKind.rpm ? @tr("Installed from the RPM package.")
                 : Backend.install-kind == InstallKind.app-image ? @tr("Running as an AppImage.")
                 : Backend.install-kind == InstallKind.archive ? @tr("Installed from the archive.")
+                : Backend.install-kind == InstallKind.windows-setup ? @tr("Installed with KoonDSP-Setup.exe.")
                 : @tr("Built or copied by hand.");
             color: Theme.scheme.on-surface-variant;
         }
