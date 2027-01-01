@@ -13,6 +13,12 @@
 #ifndef Build
   #define Build "..\..\target\release"
 #endif
+; Versions such as 1.0.0-rc.1 are pre-releases, but those of files consist of numbers alone.
+#if Pos("-", Version) > 0
+  #define FileVersion Copy(Version, 1, Pos("-", Version) - 1)
+#else
+  #define FileVersion Version
+#endif
 #define Name "Kōon DSP"
 #define Program "koondsp.exe"
 #define Library "koondsp_apo.dll"
@@ -26,7 +32,7 @@ AppPublisher=The Kōon DSP contributors
 AppPublisherURL={#Url}
 AppSupportURL={#Url}/issues
 AppUpdatesURL={#Url}/releases
-VersionInfoVersion={#Version}
+VersionInfoVersion={#FileVersion}
 DefaultDirName={autopf}\KoonDSP
 DisableProgramGroupPage=yes
 DisableDirPage=auto

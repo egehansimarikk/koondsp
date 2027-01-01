@@ -11,7 +11,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  windows:
+    uses: ./.github/workflows/windows-installer.yml
+
   release:
+    # Nothing is published unless there is an installer as well.
+    needs: windows
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -36,6 +41,11 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build
         run: cargo build --release --locked -p koondsp-daemon -p koondsp-ui
+      - name: Fetch the installer for Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: KoonDSP-Setup
+          path: dist
       - name: Package
         run: |
           mkdir -p dist
