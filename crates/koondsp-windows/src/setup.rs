@@ -165,8 +165,19 @@ impl Outcome {
 pub struct Status {
     /// Whether the engine is among the effects of the device.
     pub is_attached: bool,
+    /// Whether all effects of the device are turned off in Windows ("audio enhancements"). The
+    /// user can do that, and so can other programs.
+    pub is_disabled: bool,
     /// What the engine has last reported since Windows was started.
     pub loaded: Option<Loaded>,
+}
+
+impl Status {
+    /// Whether what the device plays goes through the engine.
+    #[must_use]
+    pub const fn is_in_use(&self) -> bool {
+        self.is_attached && !self.is_disabled
+    }
 }
 
 #[must_use]
@@ -175,16 +186,13 @@ pub fn status(device: &str) -> Status {
     let uptime = Duration::from_millis(unsafe { GetTickCount64() });
     let start = SystemTime::now().checked_sub(uptime);
     let loaded = Loaded::read(&koondsp_bridge::directory(), device);
+    let effects = Key::open(HKEY_LOCAL_MACHINE, &effects_path(device));
+    let effects = effects.ok().flatten();
+    let effects = effects.as_ref();
     Status {
-        is_attached: is_attached(device).unwrap_or(false),
+        is_attached: effects.is_some_and(|key| effects::contains(key, &clsid()).unwrap_or(false)),
+        is_disabled: effects.is_some_and(|key| effects::are_disabled(key).unwrap_or(false)),
         loaded: loaded.filter(|loaded| start.is_none_or(|start| loaded.is_since(start))),
-    }
-}
-
-fn is_attached(device: &str) -> Result<bool> {
-    match Key::open(HKEY_LOCAL_MACHINE, &effects_path(device))? {
-        Some(key) => effects::contains(&key, &clsid()),
-        None => Ok(false),
     }
 }
 
@@ -206,11 +214,17 @@ pub fn run(task: &Task) -> Outcome {
             replace,
         } => attach(device, *allow_unsigned, *replace),
         Task::Restore { device } => restore(device.as_deref()).map(|()| Outcome::Done),
-        Task::Reload => Service::audio()
-            .and_then(|service| service.restart())
-            .map(|()| Outcome::Done),
+        Task::Reload => reload().map(|()| Outcome::Done),
     };
     result.unwrap_or_else(|e| Outcome::Failed(e.code()))
+}
+
+fn reload() -> Result<()> {
+    // The engines that have reported end now. Only what the applications show depends on it.
+    for device in devices::outputs().unwrap_or_default() {
+        let _ = Loaded::forget(&koondsp_bridge::directory(), &device.id);
+    }
+    Service::audio()?.restart()
 }
 
 fn text(guid: GUID) -> String {
@@ -408,6 +422,18 @@ mod tests {
     #[test]
     fn the_class_is_written_as_windows_writes_it() {
         assert_eq!(clsid(), "{899A9DF0-6804-4BBC-81F7-F66ABC9A670E}");
+    }
+
+    #[test]
+    fn an_engine_is_not_in_use_while_effects_are_turned_off() {
+        let status = |is_attached, is_disabled| Status {
+            is_attached,
+            is_disabled,
+            loaded: None,
+        };
+        assert!(status(true, false).is_in_use());
+        assert!(!status(true, true).is_in_use());
+        assert!(!status(false, false).is_in_use());
     }
 
     #[test]

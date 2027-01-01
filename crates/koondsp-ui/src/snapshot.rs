@@ -184,16 +184,17 @@ fn click(ui: &AppWindow, position: LogicalPosition) {
 }
 
 fn show_windows(backend: &Backend<'_>) {
-    let device = |label: &str, active, attached, rate| SetupDevice {
+    let device = |label: &str, active, attached, disabled, rate| SetupDevice {
         label: label.into(),
         active,
         attached,
+        disabled,
         rate,
     };
     let devices = [
-        device("Speakers (Realtek(R) Audio)", true, true, 48.0),
-        device("USB DAC", false, true, 0.0),
-        device("Wireless headphones", false, false, 0.0),
+        device("Speakers (Realtek(R) Audio)", true, true, false, 48.0),
+        device("USB DAC", false, true, true, 0.0),
+        device("Wireless headphones", false, false, false, 0.0),
     ];
     backend.set_on_windows(true);
     backend.set_setup_devices(devices.as_slice().into());

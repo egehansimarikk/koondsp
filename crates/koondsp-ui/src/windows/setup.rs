@@ -34,6 +34,8 @@ struct Entry {
     label: String,
     is_active: bool,
     is_attached: bool,
+    /// Whether Windows leaves out its effects.
+    is_disabled: bool,
     /// At which rate the engine runs, if the audio service has loaded it.
     sample_rate: Option<u32>,
 }
@@ -55,6 +57,7 @@ impl System for Windows {
             Entry {
                 is_active: device.is_default,
                 is_attached: status.is_attached,
+                is_disabled: status.is_disabled,
                 sample_rate: status.loaded.map(|loaded| loaded.sample_rate),
                 id: device.id,
                 label: device.name,
@@ -230,6 +233,7 @@ impl Setup {
             label: entry.label.as_str().into(),
             active: entry.is_active,
             attached: entry.is_attached,
+            disabled: entry.is_disabled,
             rate: entry.sample_rate.map_or(0.0, |rate| rate as f32 / 1000.0),
         });
         self.rows.set_vec(rows.collect::<Vec<_>>());
@@ -287,6 +291,7 @@ mod tests {
                     label: "Speakers".into(),
                     is_active: true,
                     is_attached: false,
+                    is_disabled: false,
                     sample_rate: None,
                 }],
                 is_unprotected,
@@ -375,5 +380,19 @@ mod tests {
         let row = t.setup.rows.row_data(0).unwrap();
         assert!(row.attached && row.active);
         assert_eq!(row.rate, 44.1);
+    }
+
+    #[test]
+    fn effects_turned_off_in_windows_are_shown_and_can_be_turned_on() {
+        let t = Test::new(true);
+        {
+            let mut overview = t.system.overview.lock().unwrap();
+            overview.devices[0].is_attached = true;
+            overview.devices[0].is_disabled = true;
+        }
+        pollster::block_on(t.setup.refresh());
+        let row = t.setup.rows.row_data(0).unwrap();
+        assert!(row.attached && row.disabled);
+        assert_eq!(t.setup.attach(0), Some(attach(false, false)));
     }
 }

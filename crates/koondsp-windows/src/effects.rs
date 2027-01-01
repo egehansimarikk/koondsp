@@ -54,6 +54,12 @@ pub fn contains(key: &Key, effect: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// Whether Windows leaves out all effects of the device, ours included.
+pub fn are_disabled(key: &Key) -> Result<bool> {
+    let value = key.get(ARE_DISABLED)?.and_then(|v| v.as_number());
+    Ok(value.is_some_and(|number| number != 0))
+}
+
 /// Finds the place for an effect, after those that are there already.
 ///
 /// `has_endpoint_effects` is false for devices whose last stage is not used for everything.
@@ -64,8 +70,7 @@ pub fn plan(
     may_replace: bool,
 ) -> Result<Plan> {
     let mut values = Vec::new();
-    let are_disabled = key.get(ARE_DISABLED)?.and_then(|v| v.as_number());
-    if are_disabled.is_some_and(|n| n != 0) {
+    if are_disabled(key)? {
         values.push((ARE_DISABLED.to_owned(), Value::number(0)));
     }
     if contains(key, effect)? {
@@ -190,5 +195,24 @@ mod tests {
             panic!("occupied");
         };
         assert_eq!(values[0], (ARE_DISABLED.to_owned(), Value::number(0)));
+    }
+
+    #[test]
+    fn effects_that_are_turned_off_later_are_noticed_and_turned_on_again() {
+        let root = Temporary::new();
+        let Plan::Write(values) = plan(&root.key, OWN, true, false).unwrap() else {
+            panic!("occupied");
+        };
+        for (name, value) in &values {
+            root.key.set(name, value).unwrap();
+        }
+        assert!(!are_disabled(&root.key).unwrap());
+        root.key.set(ARE_DISABLED, &Value::number(1)).unwrap();
+        assert!(contains(&root.key, OWN).unwrap() && are_disabled(&root.key).unwrap());
+        // Nothing else has to change.
+        assert_eq!(
+            plan(&root.key, OWN, true, false).unwrap(),
+            write(&[(ARE_DISABLED, Value::number(0))])
+        );
     }
 }

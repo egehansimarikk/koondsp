@@ -37,9 +37,11 @@ export component SetupCard inherits Card {
                 Label { text: device.label; }
                 Label {
                     text: !device.attached ? @tr("Not set up. Its sound stays as it is.")
+                        : device.disabled ? @tr("Set up, but audio enhancements are turned off in Windows.")
                         : device.rate > 0 ? @tr("Set up. The engine is loaded and runs at {} kHz.", device.rate.to-fixed(1))
                         : @tr("Set up, but not loaded yet. Play something, or else restart Windows.");
-                    color: device.attached && device.rate > 0 ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
+                    color: device.attached && device.disabled ? Theme.scheme.error
+                        : device.attached && device.rate > 0 ? Theme.scheme.primary : Theme.scheme.on-surface-variant;
                     font-size: Theme.label;
                     accessible-live-region: polite;
                 }
@@ -47,11 +49,12 @@ export component SetupCard inherits Card {
             VerticalLayout {
                 alignment: center;
                 Button {
-                    text: device.attached ? @tr("Undo") : @tr("Set up…");
-                    style: device.attached ? ButtonStyle.tonal : ButtonStyle.filled;
+                    text: !device.attached ? @tr("Set up…")
+                        : device.disabled ? @tr("Turn on…") : @tr("Undo");
+                    style: device.attached && !device.disabled ? ButtonStyle.tonal : ButtonStyle.filled;
                     enabled: !Backend.setup-busy;
                     clicked => {
-                        if device.attached {
+                        if device.attached && !device.disabled {
                             Backend.setup-restore(i);
                         } else {
                             Backend.setup-attach(i);

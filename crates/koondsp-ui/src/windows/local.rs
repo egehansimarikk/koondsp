@@ -107,9 +107,9 @@ impl Local {
             return;
         };
         let active = devices.iter().find(|d| d.is_default).map(|d| d.id.clone());
-        let is_attached = active
+        let is_in_use = active
             .as_deref()
-            .is_some_and(|id| setup::status(id).is_attached);
+            .is_some_and(|id| setup::status(id).is_in_use());
         let Some(mut session) = self.shared.lock() else {
             return;
         };
@@ -124,7 +124,7 @@ impl Local {
                 Err(e) => eprintln!("koondsp-ui: cannot reach the engine: {e}"),
             }
         }
-        session.set_audio_status(if is_attached && self.is_publishing {
+        session.set_audio_status(if is_in_use && self.is_publishing {
             AudioStatus::Running
         } else {
             AudioStatus::Unavailable

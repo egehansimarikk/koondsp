@@ -833,7 +833,7 @@ component SettingsPage inherits ScrollView {
                         Label {
                             text: !Backend.daemon-connected ? @tr("Not running. Changes are not saved.")
                                 : Backend.daemon-has-audio ? @tr("Running, version {}.", Backend.daemon-version)
-                                : Backend.on-windows ? @tr("The output in use is not set up.")
+                                : Backend.on-windows ? @tr("The output in use is not processed.")
                                 : @tr("Running, version {}, but PipeWire is not available.", Backend.daemon-version);
                             color: Theme.scheme.on-surface-variant;
                             accessible-live-region: polite;
@@ -1110,7 +1110,7 @@ export component AppWindow inherits Window {
                 Label {
                     visible: !Backend.daemon-has-audio && !root.can-set-up;
                     width: self.visible ? self.preferred-width : 0px;
-                    text: Backend.daemon-connected && Backend.on-windows ? @tr("This output is not set up")
+                    text: Backend.daemon-connected && Backend.on-windows ? @tr("This output is not processed")
                         : Backend.daemon-connected ? @tr("PipeWire is not available") : @tr("Background engine not running");
                     color: Theme.scheme.error;
                     font-size: 13px;

@@ -912,6 +912,12 @@ msgstr "Kurulu. Motor yüklü ve {} kHz'de çalışıyor."
 msgid "Set up, but not loaded yet. Play something, or else restart Windows."
 msgstr "Kurulu, ama henüz yüklenmedi. Bir şey çalın; olmazsa Windows'u yeniden başlatın."
 
+msgid "Set up, but audio enhancements are turned off in Windows."
+msgstr "Kurulu, ama Windows'ta ses geliştirmeleri kapalı."
+
+msgid "Turn on…"
+msgstr "Aç…"
+
 msgid "Undo"
 msgstr "Geri al"
 
@@ -957,8 +963,8 @@ msgstr "Windows ile başlat"
 msgid "Waits in the tray and switches profiles with the output. The sound is processed either way."
 msgstr "Tepside bekler ve çıkış değişince profili değiştirir. Ses her durumda işlenir."
 
-msgid "The output in use is not set up."
-msgstr "Kullanılan çıkış kurulu değil."
+msgid "The output in use is not processed."
+msgstr "Kullanılan çıkışın sesi işlenmiyor."
 
 msgid "Set up. Windows has loaded the engine."
 msgstr "Kuruldu. Windows motoru yükledi."
@@ -978,5 +984,5 @@ msgstr "Windows ayarları değiştirilemedi: {}"
 msgid "Set up this output…"
 msgstr "Bu çıkışı kur…"
 
-msgid "This output is not set up"
-msgstr "Bu çıkış kurulu değil"
+msgid "This output is not processed"
+msgstr "Bu çıkışın sesi işlenmiyor"

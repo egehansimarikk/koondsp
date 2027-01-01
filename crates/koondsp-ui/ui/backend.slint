@@ -125,6 +125,8 @@ export struct SetupDevice {
     active: bool,
     // Whether the engine is among the effects of the output
     attached: bool,
+    // Whether audio enhancements are turned off in Windows, so that it is left out
+    disabled: bool,
     // In kHz, or 0 if the engine has not been loaded since Windows was started
     rate: float,
 }
