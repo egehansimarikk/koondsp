@@ -149,8 +149,72 @@ fn output(device: &Device) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::Link;
     use koondsp_bridge::sound::Snapshot;
     use koondsp_core::Preset;
+
+    #[test]
+    fn the_profile_and_its_device_return_after_quitting_at_once() {
+        const DEVICE: &str = "{7b9c1c72-29fe-4f96-a6b3-115ee29a9cc4}";
+        let dir = tempfile::tempdir().unwrap();
+        let start = || {
+            let (store, persistent) = Store::open(dir.path().to_owned()).unwrap();
+            let mut session = Session::new(store, persistent);
+            let output = Output {
+                id: DEVICE.into(),
+                label: "Headphones (Realtek(R) Audio)".into(),
+                kind: OutputKind::Headphone,
+                has_calibration: false,
+                is_calibrated: false,
+            };
+            session.set_outputs(vec![output], Some(DEVICE.into()));
+            let shared = Shared::default();
+            let _ = shared.0.set(Mutex::new(session));
+            shared
+        };
+        let preset = |preamp_db| Preset {
+            preamp_db,
+            ..Preset::default()
+        };
+        let name = || "EARACOUSTIC STA-HI END".to_owned();
+
+        let shared = start();
+        let connected = shared.clone();
+        let (link, _events) = Link::start(Box::new(move || {
+            Ok(Box::new(Local {
+                shared: connected.clone(),
+                bridge: PathBuf::new(),
+                is_publishing: true,
+                // Keeps the outputs of this computer out of it.
+                looked: Some(Instant::now() + Duration::from_secs(600)),
+                saved: Instant::now(),
+            }))
+        }));
+        link.send(Request::SaveProfile {
+            name: name(),
+            preset: preset(-4.0),
+            replace: false,
+        });
+        link.send(Request::AssignProfile {
+            device: DEVICE.into(),
+            profile: Some(name()),
+        });
+        // Not saved to the profile
+        link.send(Request::SetPreset {
+            preset: preset(-5.0),
+        });
+        link.finish();
+        shared.save();
+
+        let shared = start();
+        let Response::State { state } = shared.lock().unwrap().answer(Request::GetState) else {
+            panic!("no state");
+        };
+        assert_eq!(state.profile, Some(name()));
+        assert_eq!(state.preset, preset(-5.0));
+        assert!(state.modified);
+        assert_eq!(state.devices[0].profile, Some(name()));
+    }
 
     #[test]
     fn sounds_are_published_and_saved_without_a_daemon() {

@@ -40,6 +40,7 @@ pub enum InstallMethod {
     /// Updates come from the software center, and the sandbox has no network.
     Flatpak,
     /// By the installer for Windows.
+    #[cfg_attr(not(windows), allow(dead_code))]
     WindowsSetup,
     /// Such as a build from source.
     Unknown,

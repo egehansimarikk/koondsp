@@ -61,6 +61,7 @@ pub fn run(program: PathBuf, is_background: bool) -> Result<(), Box<dyn Error>> 
     }
     // Goes on while the window is hidden.
     slint::run_event_loop_until_quit()?;
+    app.finish();
     session.save();
     Ok(())
 }

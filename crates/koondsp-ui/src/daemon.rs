@@ -2,7 +2,7 @@
 //! Keeps the interface and the daemon in step from a background thread.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     io,
     sync::{
@@ -10,8 +10,8 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc,
     },
-    thread,
-    time::Duration,
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use koondsp_ipc::{ErrorKind, Health, Meters, Request, Response, State};
@@ -22,6 +22,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// How often a missing daemon is looked for.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long the end of the application waits for the last requests.
+const END_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Somebody who answers requests: the daemon, or what takes its place.
 pub trait Connection {
@@ -69,7 +72,9 @@ pub enum Event {
 
 /// Handle to the background thread. Dropping it lets the thread finish.
 pub struct Link {
-    requests: mpsc::Sender<Request>,
+    /// `None` after the end.
+    requests: RefCell<Option<mpsc::Sender<Request>>>,
+    thread: Cell<Option<JoinHandle<()>>>,
     sent: Cell<u64>,
     is_hidden: Arc<AtomicBool>,
 }
@@ -81,7 +86,7 @@ impl Link {
         let (events, event_receiver) = async_channel::unbounded();
         let is_hidden = Arc::new(AtomicBool::new(false));
         let hidden = Arc::clone(&is_hidden);
-        thread::spawn(move || {
+        let thread = thread::spawn(move || {
             let worker = Worker {
                 connect,
                 events,
@@ -94,7 +99,8 @@ impl Link {
             worker.run(&request_receiver);
         });
         let link = Self {
-            requests,
+            requests: RefCell::new(Some(requests)),
+            thread: Cell::new(Some(thread)),
             sent: Cell::new(0),
             is_hidden,
         };
@@ -106,7 +112,8 @@ impl Link {
     pub fn recording() -> (Self, mpsc::Receiver<Request>) {
         let (requests, receiver) = mpsc::channel();
         let link = Self {
-            requests,
+            requests: RefCell::new(Some(requests)),
+            thread: Cell::default(),
             sent: Cell::new(0),
             is_hidden: Arc::default(),
         };
@@ -117,8 +124,25 @@ impl Link {
     /// the latest settings wait for a daemon that is not there.
     pub fn send(&self, request: Request) {
         self.sent.set(self.sent.get() + 1);
-        // The thread ends only together with the application.
-        let _ = self.requests.send(request);
+        if let Some(requests) = &*self.requests.borrow() {
+            // The thread ends only together with the application.
+            let _ = requests.send(request);
+        }
+    }
+
+    /// Delivers what the user has done last, before the application ends. Nothing can be sent
+    /// afterwards.
+    pub fn finish(&self) {
+        // The thread still receives what was sent before.
+        self.requests.take();
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        let start = Instant::now();
+        // A daemon that does not answer must not keep the application open.
+        while !thread.is_finished() && start.elapsed() < END_TIMEOUT {
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Saves work while nobody is looking at the meters.
@@ -359,6 +383,37 @@ mod tests {
         assert_eq!(next(&events), refused);
         assert_eq!(next(&events), Event::Disconnected);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn the_last_changes_arrive_before_the_application_ends() {
+        /// Takes its time, as if something had to be read from the disk.
+        struct Slow(mpsc::Sender<Request>);
+        impl Connection for Slow {
+            fn request(&mut self, request: &Request) -> io::Result<Response> {
+                thread::sleep(Duration::from_millis(30));
+                if *request != Request::Poll {
+                    self.0.send(request.clone()).unwrap();
+                }
+                Ok(Response::State {
+                    state: Box::default(),
+                })
+            }
+        }
+
+        let (arrived, requests) = mpsc::channel();
+        let connect = move || Ok(Box::new(Slow(arrived.clone())) as Box<dyn Connection>);
+        let (link, _events) = Link::start(Box::new(connect));
+        let select = Request::SelectProfile { name: "a".into() };
+        link.send(preset(1.0));
+        link.send(select.clone());
+        link.send(preset(2.0));
+        link.finish();
+        let requests: Vec<_> = requests.try_iter().collect();
+        assert_eq!(requests[requests.len() - 2..], [select, preset(2.0)]);
+        // Too late, but harmless
+        link.send(preset(3.0));
+        link.finish();
     }
 
     #[test]

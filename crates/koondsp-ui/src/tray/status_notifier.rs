@@ -209,7 +209,7 @@ fn icons(is_active: bool) -> Vec<Icon> {
     let icon = |size: u32| {
         let mut data = render_logo(size, is_active);
         // The protocol wants alpha first.
-        for pixel in data.chunks_exact_mut(4) {
+        for pixel in data.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1);
         }
         Icon {

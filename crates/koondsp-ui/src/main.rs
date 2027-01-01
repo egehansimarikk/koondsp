@@ -23,6 +23,7 @@ mod tray;
 mod update;
 #[cfg(windows)]
 mod windows;
+mod workspace;
 
 // Generated code is exempt from the lints of this workspace.
 #[allow(unsafe_code, clippy::all)]
@@ -124,6 +125,7 @@ fn run(program: std::path::PathBuf) -> Result<(), Box<dyn Error>> {
     ui.show()?;
     // Goes on while the window is hidden.
     slint::run_event_loop_until_quit()?;
+    app.finish();
     if app.wants_restart() {
         // Ends an engine of ours, so that the new interface starts the new one.
         drop(engine);

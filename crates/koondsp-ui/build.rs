@@ -11,7 +11,10 @@ fn main() {
     slint_build::compile_with_config("ui/app.slint", config).expect("the UI must compile");
 
     #[cfg(windows)]
-    windows::add_resources().expect("the icon must fit into the program");
+    // Not when building for another system.
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        windows::add_resources().expect("the icon must fit into the program");
+    }
 }
 
 /// What the Explorer and the taskbar show.

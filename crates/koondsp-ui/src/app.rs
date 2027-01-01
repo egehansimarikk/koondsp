@@ -48,6 +48,7 @@ use crate::{
     theme::{Accent, Preset as ThemePreset},
     tray::{self, Command},
     update::{self, InstallMethod, Installer, Release, UpdateError},
+    workspace::{self, Named, Workspace},
 };
 
 const FS: f64 = DEFAULT_SAMPLE_RATE;
@@ -62,11 +63,6 @@ const MAX_FILE_SIZE: u64 = 16 * 1024 * 1024;
 /// `1/n` octave for each entry of the smoothing selector; 0 means off.
 const SMOOTHING: [f64; 4] = [0.0, 12.0, 6.0, 3.0];
 const ALIGNMENTS: [Alignment; 2] = [Alignment::Frequency(1000.0), Alignment::Band(100.0, 1000.0)];
-
-struct Named {
-    name: String,
-    curve: Curve,
-}
 
 /// Curves on the standard grid, aligned to 0 dB at the reference.
 struct Comparison {
@@ -148,6 +144,59 @@ impl Model {
             is_visible: true,
             has_tray: false,
         }
+    }
+
+    /// The inputs of AutoEQ, to be continued the next time.
+    fn workspace(&self) -> Workspace {
+        let Options {
+            bands,
+            max_gain_db,
+            min_q,
+            max_q,
+            alignment,
+            smoothing,
+            treble_damping,
+            ..
+        } = self.options;
+        Workspace {
+            target: Target::ALL.get(self.target).map(|t| t.name().to_owned()),
+            options: Some(workspace::Options {
+                bands,
+                max_gain_db,
+                min_q,
+                max_q,
+                alignment: usize::from(alignment == ALIGNMENTS[1]),
+                smoothing,
+                treble_damping: treble_damping > 0.0,
+            }),
+            measurement: self.measurement.clone(),
+            custom_target: self.custom_target.clone(),
+        }
+    }
+
+    /// Somebody may have edited the file, so that everything has to be checked.
+    fn restore(&mut self, workspace: Workspace) {
+        self.measurement = workspace.measurement;
+        self.custom_target = workspace.custom_target;
+        let known = workspace
+            .target
+            .and_then(|name| Target::ALL.iter().position(|t| t.name() == name));
+        let custom = self.custom_target.as_ref().map(|_| Target::ALL.len());
+        self.target = known.or(custom).unwrap_or(0);
+        if let Some(saved) = workspace.options {
+            let options = &mut self.options;
+            let number = |value: f64, range| limit(value as f32, range);
+            options.bands = saved.bands.clamp(5, 12);
+            options.max_gain_db = number(saved.max_gain_db, (0.0, 12.0));
+            options.min_q = number(saved.min_q, (0.3, 10.0));
+            options.max_q = number(saved.max_q, (0.3, 10.0)).max(options.min_q);
+            options.alignment = ALIGNMENTS[usize::from(saved.alignment == 1)];
+            if SMOOTHING.contains(&saved.smoothing) {
+                options.smoothing = saved.smoothing;
+            }
+            options.treble_damping = f64::from(u8::from(saved.treble_damping));
+        }
+        self.update_comparison();
     }
 
     /// All filters in use, including the bass boost at its full effect.
@@ -406,9 +455,14 @@ impl App {
         link: Option<(Link, async_channel::Receiver<Event>)>,
     ) -> Rc<Self> {
         let (link, events) = link.unzip();
+        let mut model = Model::new(settings);
+        if let Some(preferences) = &model.settings.file {
+            let workspace = Workspace::load(&Workspace::file(preferences));
+            model.restore(workspace);
+        }
         let app = Rc::new(Self {
             ui: ui.as_weak(),
-            model: RefCell::new(Model::new(settings)),
+            model: RefCell::new(model),
             bands: Rc::default(),
             graphic_bands: Rc::default(),
             script_params: Rc::default(),
@@ -724,6 +778,21 @@ impl App {
         backend.set_autostart_ready(true);
     }
 
+    /// Brings everything to safety before the application ends.
+    pub fn finish(&self) {
+        self.save_workspace();
+        if let Some(link) = &self.link {
+            link.finish();
+        }
+    }
+
+    fn save_workspace(&self) {
+        let m = self.model.borrow();
+        if let Some(preferences) = &m.settings.file {
+            m.workspace().save(&Workspace::file(preferences));
+        }
+    }
+
     fn close_window(&self) -> CloseRequestResponse {
         let keeps_running = {
             let m = self.model.borrow();
@@ -785,6 +854,10 @@ impl App {
         }
         if let Some(link) = &self.link {
             link.set_hidden(!is_visible);
+        }
+        if !is_visible {
+            // From here on, the computer may be switched off at any time.
+            self.save_workspace();
         }
         self.refresh_tray();
     }
@@ -1621,6 +1694,7 @@ impl App {
                 m.target = Target::ALL.len();
                 m.update_comparison();
             }
+            self.save_workspace();
             self.refresh_targets();
             self.refresh();
         }
@@ -1641,6 +1715,7 @@ impl App {
             m.measurement = Some(named);
             m.update_comparison();
         }
+        self.save_workspace();
         self.refresh();
     }
 
@@ -1666,6 +1741,7 @@ impl App {
                 } = solution.preset;
                 self.model.borrow_mut().apply_equalizer(preamp_db, filters);
                 self.commit();
+                self.save_workspace();
             }
             Err(e) => {
                 eprintln!("koondsp-ui: {e}");
@@ -2577,6 +2653,51 @@ mod tests {
         assert_eq!(backend.get_accent(), "#00a888");
         backend.invoke_set_accent("".into());
         assert_eq!(theme.get_scheme().primary, before);
+    }
+
+    #[test]
+    fn autoeq_continues_where_it_was_after_a_restart() {
+        init_no_event_loop();
+        let dir = tempfile::tempdir().unwrap();
+        let start = || {
+            let ui = AppWindow::new().unwrap();
+            let settings = Settings {
+                language: Language::English,
+                file: Some(dir.path().join("ui.toml")),
+                ..Settings::default()
+            };
+            let app = App::start(&ui, settings, None);
+            (ui, app)
+        };
+        let write = |name: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, "20 70\n1000 75\n20000 60").unwrap();
+            path
+        };
+        {
+            let (ui, app) = start();
+            let backend = Backend::get(&ui);
+            assert!(!backend.get_has_measurement());
+            pollster::block_on(app.load_measurement(&write("STA-HI END.csv")));
+            pollster::block_on(app.load_target(&write("My target.csv")));
+            backend.invoke_set_band_count(7);
+            backend.invoke_set_max_gain(4.0);
+            backend.invoke_set_alignment(1);
+            backend.invoke_set_smoothing(2);
+            backend.invoke_set_treble_damping(false);
+            app.finish();
+        }
+        let (ui, app) = start();
+        let backend = Backend::get(&ui);
+        assert!(backend.get_has_measurement());
+        assert_eq!(backend.get_measurement_name(), "STA-HI END.csv");
+        assert_eq!(backend.get_target_index(), Target::ALL.len() as i32);
+        assert_eq!((backend.get_band_count(), backend.get_max_gain()), (7, 4.0));
+        assert_eq!((backend.get_alignment(), backend.get_smoothing()), (1, 2));
+        assert!(!backend.get_treble_damping());
+        backend.invoke_set_target(1);
+        app.finish();
+        assert_eq!(Backend::get(&start().0).get_target_index(), 1);
     }
 
     struct Connected {

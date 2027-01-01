@@ -56,7 +56,7 @@ Crate dependencies point one way: `koondsp-liveprog` (EEL compiler and VM) ← `
 - Kernels and script instances are passed as `Arc`s, and `Controls` keeps a reference so that they are freed on the control side. They are prepared for one sample rate; after a rate change the session builds new ones.
 - Every change crossfades from the old `Chain` to the new one without clicks. Reverb and script exist only once and run between the two faded halves of the chain.
 
-**Interface** (`koondsp-ui`): `ui/backend.slint` is the boundary between the Slint pages and the controller in `src/app.rs`. `src/daemon.rs` talks to the daemon from a background thread and ignores states older than what the user has already changed. `src/engine.rs` supervises a child daemon where no systemd service does (AppImage, Flatpak). UI tests in `app.rs` drive widgets by accessible label through `i-slint-backend-testing`.
+**Interface** (`koondsp-ui`): `ui/backend.slint` is the boundary between the Slint pages and the controller in `src/app.rs`. `src/daemon.rs` talks to the daemon from a background thread and ignores states older than what the user has already changed. `src/engine.rs` supervises a child daemon where no systemd service does (AppImage, Flatpak). `src/workspace.rs` keeps the inputs of AutoEQ (measurement, target, options) in `autoeq.toml`, because profiles only contain the resulting filters. UI tests in `app.rs` drive widgets by accessible label through `i-slint-backend-testing`.
 
 ## Conventions
 
