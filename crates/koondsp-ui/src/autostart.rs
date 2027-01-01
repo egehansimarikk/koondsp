@@ -11,7 +11,6 @@
 use std::{
     collections::HashMap,
     env, fs, io,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -27,11 +26,6 @@ const ENTRY: &str = "autostart/io.github.egehansimarikk.koondsp-daemon.desktop";
 const DAEMON: &str = "koondsp-daemon";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-/// Whether an engine listens at this socket.
-pub fn is_running(socket: &Path) -> bool {
-    UnixStream::connect(socket).is_ok()
-}
 
 pub fn is_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
@@ -241,7 +235,7 @@ impl Entry {
             None => (daemon_path().ok()?, ""),
         };
         let entry = Self {
-            file: crate::settings::config_dir()?.join(ENTRY),
+            file: koondsp_ipc::config_home()?.join(ENTRY),
             program,
             arguments,
         };

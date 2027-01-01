@@ -9,6 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+crossbeam-utils = "0.8"
 hound = "3.5"
 koondsp-liveprog.workspace = true
 realfft = "3.5"

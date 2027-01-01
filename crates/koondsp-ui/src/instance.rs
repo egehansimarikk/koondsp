@@ -4,15 +4,9 @@
 //! When its window is hidden in the tray, starting the application again must bring that window
 //! back instead of opening a second one. A socket tells the running instance to do so.
 
-use std::{
-    fs, io,
-    os::unix::{
-        fs::DirBuilderExt,
-        net::{UnixListener, UnixStream},
-    },
-    path::Path,
-    thread,
-};
+use std::{io, path::Path, thread};
+
+use koondsp_ipc::transport;
 
 use crate::tray::Command;
 
@@ -28,22 +22,11 @@ pub enum Instance {
 /// # Errors
 /// Fails if the socket cannot be created.
 pub fn claim(socket: &Path, commands: async_channel::Sender<Command>) -> io::Result<Instance> {
-    if UnixStream::connect(socket).is_ok() {
-        return Ok(Instance::Second);
-    }
-    if let Some(dir) = socket.parent() {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
-    }
-    // Left behind by an instance that has ended.
-    if let Err(e) = fs::remove_file(socket)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        return Err(e);
-    }
-    let listener = UnixListener::bind(socket)?;
+    let listener = match transport::listen(socket) {
+        Ok(listener) => listener,
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => return Ok(Instance::Second),
+        Err(e) => return Err(e),
+    };
     thread::spawn(move || {
         for connection in listener.incoming() {
             if connection.is_err() || commands.send_blocking(Command::ShowWindow).is_err() {
@@ -73,7 +56,7 @@ mod tests {
     fn a_stale_socket_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("ui.sock");
-        drop(UnixListener::bind(&socket).unwrap());
+        drop(transport::listen(&socket).unwrap());
         let (sender, _commands) = async_channel::unbounded();
         assert_eq!(claim(&socket, sender).unwrap(), Instance::First);
     }

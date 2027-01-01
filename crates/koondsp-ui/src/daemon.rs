@@ -236,8 +236,8 @@ impl Worker {
 mod tests {
     use super::*;
     use koondsp_core::Preset;
-    use koondsp_ipc::{read_message, write_message};
-    use std::{io::BufReader, os::unix::net::UnixListener};
+    use koondsp_ipc::{read_message, transport, write_message};
+    use std::io::BufReader;
 
     fn preset(preamp_db: f64) -> Request {
         Request::SetPreset {
@@ -263,7 +263,7 @@ mod tests {
     fn follows_the_daemon_and_delivers_requests() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = transport::listen(&socket).unwrap();
         // Serves one client until it deletes a profile, which is refused, then goes away.
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();

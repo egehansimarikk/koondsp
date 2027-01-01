@@ -38,6 +38,24 @@ jobs:
           desktop-file-validate packaging/*.desktop
           appstreamcli validate --no-net packaging/*.metainfo.xml
 
+  # The crates that the Windows version shares. The daemon and the interface do not build there yet.
+  windows:
+    runs-on: windows-latest
+    env:
+      PORTABLE: -p koondsp-core -p koondsp-liveprog -p koondsp-autoeq -p koondsp-ipc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy $PORTABLE --all-targets --locked -- -D warnings
+      - run: cargo test $PORTABLE --locked
+
   # Ubuntu 24.04 has WirePlumber 0.4, which cannot route the sound through a filter.
   audio:
     runs-on: ubuntu-24.04

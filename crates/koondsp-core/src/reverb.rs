@@ -16,7 +16,10 @@ use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
-use crate::biquad::{BUTTERWORTH_Q, Biquad, Coefficients, Filter, FilterKind};
+use crate::{
+    biquad::{BUTTERWORTH_Q, Biquad, Coefficients, Filter, FilterKind},
+    memory,
+};
 
 pub const PRE_DELAY_RANGE: (f64, f64) = (0.0, 200.0);
 pub const LOW_CUT_RANGE: (f64, f64) = (20.0, 1000.0);
@@ -298,7 +301,7 @@ impl Reverb {
         };
         let mut reverb = Self {
             delays: Delays {
-                memory: vec![0.0; size],
+                memory: memory::touched(0.0, size),
                 time: 0,
             },
             pre_delays: [unused; 2],

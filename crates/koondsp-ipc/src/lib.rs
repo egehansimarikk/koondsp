@@ -4,17 +4,18 @@
 //! Messages are single lines of JSON over a Unix domain socket. A client sends one [`Request`]
 //! and receives exactly one [`Response`], and may repeat that on the same connection.
 
-use std::{
-    env,
-    io::{self, BufRead, BufReader, Read, Write},
-    os::unix::net::UnixStream,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+mod paths;
+#[cfg(unix)]
+pub mod transport;
+
+use std::io::{self, BufRead, Read, Write};
+#[cfg(unix)]
+use std::{io::BufReader, path::Path, time::Duration};
 
 use koondsp_core::Preset;
 pub use koondsp_core::studio::OutputKind;
 pub use koondsp_liveprog::{Error as ScriptError, Metadata as ScriptMetadata};
+pub use paths::config_home;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Longest accepted message. Protects both sides from a peer that never sends a newline.
@@ -251,15 +252,6 @@ pub struct Device {
     pub profile: Option<String>,
 }
 
-/// `$XDG_RUNTIME_DIR/koondsp/daemon.sock`, or `None` outside a user session.
-#[must_use]
-pub fn socket_path() -> Option<PathBuf> {
-    env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("koondsp/daemon.sock"))
-}
-
 /// Reads one message. Returns `Ok(None)` when the peer has closed the connection.
 ///
 /// # Errors
@@ -289,17 +281,22 @@ pub fn write_message<T: Serialize>(writer: &mut impl Write, message: &T) -> io::
     writer.write_all(&line)
 }
 
+#[cfg(unix)]
+pub use transport::socket_path;
+
 /// Blocking connection to the daemon.
+#[cfg(unix)]
 #[derive(Debug)]
 pub struct Client {
-    stream: BufReader<UnixStream>,
+    stream: BufReader<transport::Stream>,
 }
 
+#[cfg(unix)]
 impl Client {
     /// # Errors
     /// Fails if the daemon is not listening at `path`.
     pub fn connect(path: &Path) -> io::Result<Self> {
-        let stream = UnixStream::connect(path)?;
+        let stream = transport::Stream::connect(path)?;
         let timeout = Some(Duration::from_secs(2));
         stream.set_read_timeout(timeout)?;
         stream.set_write_timeout(timeout)?;

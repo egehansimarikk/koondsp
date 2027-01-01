@@ -18,13 +18,14 @@ mod store;
 
 use std::{
     env, io,
-    path::{Path, PathBuf},
+    path::Path,
     process::{self, ExitCode},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
 
+use koondsp_ipc::transport;
 use session::Session;
 use signal_hook::{
     consts::{SIGINT, SIGTERM},
@@ -62,11 +63,11 @@ fn main() -> ExitCode {
 
 fn run(is_attached: bool) -> Result<(), Box<dyn std::error::Error>> {
     let socket = koondsp_ipc::socket_path().ok_or("XDG_RUNTIME_DIR is not set")?;
-    let config = config_dir().ok_or("neither XDG_CONFIG_HOME nor HOME is set")?;
-    let (store, persistent) = Store::open(config)?;
+    let config = koondsp_ipc::config_home().ok_or("neither XDG_CONFIG_HOME nor HOME is set")?;
+    let (store, persistent) = Store::open(config.join("koondsp"))?;
     let session = Arc::new(Mutex::new(Session::new(store, persistent)));
 
-    let listener = server::bind(&socket)?;
+    let listener = transport::listen(&socket)?;
     eprintln!("koondsp-daemon: listening on {}", socket.display());
     let serving = Arc::clone(&session);
     thread::spawn(move || server::serve(&listener, &serving));
@@ -113,12 +114,4 @@ fn save(session: &Mutex<Session>) {
 /// Locks the session. Its data stays valid even if another thread panicked while holding it.
 fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
     session.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn config_dir() -> Option<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| env::home_dir().map(|home| home.join(".config")))
-        .map(|dir| dir.join("koondsp"))
 }

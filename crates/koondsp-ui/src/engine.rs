@@ -6,7 +6,6 @@
 
 use std::{
     io,
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -17,6 +16,8 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+use koondsp_ipc::transport;
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// An engine that ends sooner than this is restarted less and less often.
@@ -86,7 +87,7 @@ fn supervise(program: &Path, socket: &Path, stopped: &mpsc::Receiver<()>, is_run
                 wait = delay;
                 running = None;
             }
-        } else if UnixStream::connect(socket).is_err() {
+        } else if !transport::is_listening(socket) {
             match Process::start(program) {
                 Ok(process) => running = Some((process, Instant::now())),
                 Err(e) => {
@@ -138,7 +139,7 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, os::unix::net::UnixListener};
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     /// Program that writes down when it starts and when its input is closed.
     fn program(dir: &Path, rest: &str) -> PathBuf {
@@ -192,7 +193,7 @@ mod tests {
         let program = program(dir.path(), "");
         let socket = dir.path().join("socket");
         let managed = Engine::start(program.clone(), socket.clone(), || false);
-        let _listener = UnixListener::bind(&socket).unwrap();
+        let _listener = transport::listen(&socket).unwrap();
         let other = Engine::start(program, socket, || true);
         thread::sleep(CHECK_INTERVAL * 2);
         assert!(!managed.status().load(Relaxed) && !other.status().load(Relaxed));
