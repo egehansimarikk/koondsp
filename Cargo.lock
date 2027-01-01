@@ -2621,6 +2621,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "koondsp-bridge"
+version = "0.1.2"
+dependencies = [
+ "koondsp-core",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "koondsp-core"
 version = "0.1.2"
 dependencies = [
